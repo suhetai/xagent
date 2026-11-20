@@ -1,0 +1,355 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>XAgent 控制台</title>
+<style>
+  :root { --b: #1d9bf0; --g: #00a36c; --r: #e0245e; --y: #d48806; --mut: #6b7280; --bd: #e5e7eb; --bg: #f7f9fa; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.5 -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif; color: #111; background: var(--bg); }
+  header { display: flex; align-items: center; gap: 16px; padding: 10px 20px; background: #fff; border-bottom: 1px solid var(--bd); position: sticky; top: 0; z-index: 5; }
+  header h1 { font-size: 18px; margin: 0; }
+  nav button { border: 0; background: none; padding: 6px 12px; border-radius: 16px; cursor: pointer; font-size: 14px; color: #333; }
+  nav button.on { background: #e8f5fe; color: var(--b); font-weight: 600; }
+  #conn { margin-left: auto; color: var(--mut); font-size: 12px; }
+  main { padding: 16px 20px; max-width: 1300px; }
+  section[hidden] { display: none; }
+  .card { background: #fff; border: 1px solid var(--bd); border-radius: 8px; padding: 14px 16px; margin-bottom: 12px; }
+  table { width: 100%; border-collapse: collapse; background: #fff; }
+  th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--bd); vertical-align: top; font-size: 13px; }
+  th { color: var(--mut); font-weight: 500; background: #fafafa; }
+  .btn { display: inline-block; border: 1px solid var(--b); background: var(--b); color: #fff; padding: 3px 10px; border-radius: 4px; cursor: pointer; font-size: 13px; }
+  .btn.ghost { background: #fff; color: var(--b); }
+  .btn.red { border-color: var(--r); background: #fff; color: var(--r); }
+  .btn + .btn { margin-left: 4px; }
+  .tag { display: inline-block; padding: 0 7px; border-radius: 10px; font-size: 12px; background: #eee; color: #444; white-space: nowrap; }
+  .tag.g { background: #e6f6ef; color: var(--g); } .tag.r { background: #fde8ef; color: var(--r); } .tag.y { background: #fff4e0; color: var(--y); } .tag.b { background: #e8f5fe; color: var(--b); }
+  .mut { color: var(--mut); font-size: 12px; }
+  .pre { white-space: pre-wrap; word-break: break-word; max-width: 560px; }
+  .grid { display: grid; grid-template-columns: 140px 1fr; gap: 8px 12px; align-items: center; }
+  .grid label { color: #444; text-align: right; }
+  input[type=text], input[type=number], input[type=datetime-local], select, textarea { padding: 5px 7px; border: 1px solid #cbd5e1; border-radius: 4px; font: inherit; }
+  input[type=number] { width: 80px; }
+  textarea { width: 100%; min-height: 90px; resize: vertical; }
+  dialog { border: 0; border-radius: 10px; padding: 20px 24px; width: 640px; max-width: 95vw; box-shadow: 0 10px 40px rgba(0,0,0,.2); }
+  dialog h3 { margin-top: 0; }
+  dialog .foot { margin-top: 16px; text-align: right; }
+  .warn { background: #fff8e6; border: 1px solid #f5d48a; padding: 8px 12px; border-radius: 6px; font-size: 13px; margin-bottom: 12px; }
+  code { background: #f1f5f9; padding: 1px 5px; border-radius: 3px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>XAgent</h1>
+  <nav>
+    <button data-tab="accounts" class="on">账号</button>
+    <button data-tab="rules">互动规则</button>
+    <button data-tab="posts">发帖队列</button>
+    <button data-tab="tasks">任务</button>
+    <button data-tab="logs">日志</button>
+    <button data-tab="settings">设置</button>
+  </nav>
+  <span id="conn">连接中…</span>
+</header>
+
+<main>
+  <section id="tab-accounts">
+    <div class="warn">账号由插件自动接入：在某个 Chrome Profile 里登录 X 并装好插件、填上 token 后，会出现在这里。所有次数都是<b>每日上限</b>，到达后当天自动停止。</div>
+    <div id="accounts"></div>
+    <h3>插件 Agent</h3>
+    <div id="agents"></div>
+  </section>
+
+  <section id="tab-rules" hidden>
+    <p><button class="btn" data-act="rule-new">新建互动规则</button>
+      <span class="mut">每一轮：搜索 → 选出 N 个没处理过的发帖人 → 按间隔逐个 点赞/评论/关注</span></p>
+    <div id="rules"></div>
+  </section>
+
+  <section id="tab-posts" hidden>
+    <div class="card">
+      <div class="grid">
+        <label>账号</label><select id="pAccount" class="acct-select"></select>
+        <label>内容</label>
+        <div><textarea id="pText" placeholder="帖子内容。勾选批量后，用单独一行 --- 分隔多条"></textarea>
+          <div class="mut" id="pCount"></div></div>
+        <label>定时（可选）</label>
+        <div><input type="datetime-local" id="pAt"> <span class="mut">留空 = 进入队列，按账号的「定时发帖」间隔依次发出</span></div>
+        <label></label>
+        <div><label style="text-align:left"><input type="checkbox" id="pBatch"> 批量（按 --- 分隔）</label>
+          <button class="btn" data-act="post-add" style="margin-left:12px">加入队列</button></div>
+      </div>
+    </div>
+    <p>筛选：<select id="pFilter"><option value="">全部</option><option value="queued">待发</option><option value="sending">发送中</option><option value="failed">失败</option><option value="done">已发</option></select></p>
+    <div id="posts"></div>
+  </section>
+
+  <section id="tab-tasks" hidden><div id="tasks"></div></section>
+  <section id="tab-logs" hidden><div id="logs"></div></section>
+
+  <section id="tab-settings" hidden>
+    <div class="card">
+      <h3 style="margin-top:0">插件 Token</h3>
+      <p>在每个 Chrome Profile 的 XAgent 插件里填入：</p>
+      <p><code id="tokenView">••••••</code> <button class="btn ghost" data-act="token-show">显示</button> <button class="btn ghost" data-act="token-copy">复制</button></p>
+    </div>
+    <div class="card">
+      <h3 style="margin-top:0">全局设置</h3>
+      <div class="grid">
+        <label>任务过期（分钟）</label><div><input type="number" id="cExpire"> <span class="mut">电脑/浏览器没开导致排队太久的任务直接作废，不补做</span></div>
+        <label>异常暂停（小时）</label><div><input type="number" id="cPause"> <span class="mut">检测到限流/未登录/锁号后，该账号暂停多久</span></div>
+        <label></label><div><button class="btn" data-act="config-save">保存</button></div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<dialog id="dlgAccount">
+  <form id="fAccount">
+    <h3>账号设置 <span id="aTitle"></span></h3>
+    <div class="grid">
+      <label>启用</label><div><input type="checkbox" name="enabled"></div>
+      <label>活跃时段</label><div><input type="number" name="h0" min="0" max="24"> 点 到 <input type="number" name="h1" min="0" max="24"> 点 <span class="mut">只在这段时间执行；开始=结束 表示全天</span></div>
+      <label>每日关注上限</label><input type="number" name="follow" min="0">
+      <label>每日点赞上限</label><input type="number" name="like" min="0">
+      <label>每日评论上限</label><input type="number" name="reply" min="0">
+      <label>每日发帖上限</label><input type="number" name="post" min="0">
+      <label>定时发帖</label><div><input type="checkbox" name="planOn"> 开启：每隔 <input type="number" name="g0" min="5"> ~ <input type="number" name="g1" min="5"> 分钟，从队列取一条发出</div>
+    </div>
+    <div class="foot"><button type="button" class="btn ghost" data-close>取消</button> <button class="btn" type="submit">保存</button></div>
+  </form>
+</dialog>
+
+<dialog id="dlgRule">
+  <form id="fRule">
+    <h3 id="rTitle">互动规则</h3>
+    <div class="grid">
+      <label>名称</label><input type="text" name="name">
+      <label>账号</label><select name="account" class="acct-select"></select>
+      <label>搜索词</label><div><input type="text" name="query" style="width:260px"> <select name="searchMode"><option value="live">最新</option><option value="top">热门</option></select></div>
+      <label>每轮间隔</label><div><input type="number" name="everyMinMin" min="5"> ~ <input type="number" name="everyMaxMin" min="5"> 分钟</div>
+      <label>每轮处理人数</label><div><input type="number" name="followsPerRun" min="1" max="50"> <span class="mut">每轮挑几个没处理过的发帖人</span></div>
+      <label>人与人间隔</label><div><input type="number" name="gapMinSec" min="10"> ~ <input type="number" name="gapMaxSec" min="10"> 秒</div>
+      <label>动作</label><div><label><input type="checkbox" name="follow"> 关注</label> <label><input type="checkbox" name="like"> 点赞该帖</label> <label><input type="checkbox" name="reply"> 评论</label></div>
+      <label>评论概率</label><div><input type="number" name="replyPct" min="0" max="100"> %</div>
+      <label>评论模板</label><textarea name="replyTemplates" placeholder="每行一条，随机选用"></textarea>
+      <label>启用</label><div><input type="checkbox" name="enabled"></div>
+    </div>
+    <div class="foot"><button type="button" class="btn ghost" data-close>取消</button> <button class="btn" type="submit">保存</button></div>
+  </form>
+</dialog>
+
+<script>const TOKEN = __TOKEN_JSON__;</script>
+<script>
+const $ = (s) => document.querySelector(s);
+let S = null, editingAccount = null, editingRule = null;
+
+async function api(method, path, body) {
+  const r = await fetch(path, { method, headers: { 'content-type': 'application/json', 'x-token': TOKEN }, body: body ? JSON.stringify(body) : undefined });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || 'HTTP ' + r.status);
+  return j;
+}
+const act = async (fn) => { try { await fn(); await refresh(); } catch (e) { alert(e.message); } };
+
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const fmt = (ts) => ts ? new Date(ts).toLocaleString('zh-CN', { hour12: false, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '-';
+const rel = (ts) => {
+  if (!ts) return '-';
+  const d = (ts - Date.now()) / 1000, a = Math.abs(d);
+  const s = a < 60 ? Math.round(a) + ' 秒' : a < 3600 ? Math.round(a / 60) + ' 分钟' : a < 86400 ? (a / 3600).toFixed(1) + ' 小时' : (a / 86400).toFixed(1) + ' 天';
+  return d > 0 ? s + '后' : s + '前';
+};
+// X 字数：CJK/emoji 按 2 计，普通账号 280，蓝 V 长文 25000
+const weight = (t) => [...t].reduce((n, ch) => n + (/[\u0000-ჿ -‍‐-‟′-‷]/.test(ch) ? 1 : 2), 0);
+
+const STATUS = {
+  queued: ['待执行', 'b'], running: ['执行中', 'y'], done: ['完成', 'g'], failed: ['失败', 'r'],
+  expired: ['过期', ''], cancelled: ['取消', ''], skipped: ['跳过', ''], sending: ['发送中', 'y'],
+};
+const tag = (st) => { const [t, c] = STATUS[st] || [st, '']; return `<span class="tag ${c}">${t}</span>`; };
+const TYPE = { search: '搜索', engage: '互动', post: '发帖' };
+
+function render() {
+  // 账号
+  const accs = S.accounts;
+  $('#accounts').innerHTML = accs.length ? `<table><tr><th>账号</th><th>状态</th><th>今日 关注 / 点赞 / 评论 / 发帖</th><th>活跃时段</th><th>定时发帖</th><th>队列</th><th></th></tr>${accs.map((a) => {
+    const st = !a.enabled ? '<span class="tag">已停用</span>'
+      : a.paused ? `<span class="tag r">暂停至 ${fmt(a.pausedUntil)}</span><div class="mut">${esc(a.pauseReason)}</div>`
+      : !a.online ? `<span class="tag">离线</span><div class="mut">最后在线 ${rel(a.lastSeen)}</div>`
+      : !a.inActiveHours ? '<span class="tag y">非活跃时段</span>' : '<span class="tag g">在线</span>';
+    const c = a.today, l = a.limits;
+    const pp = a.postPlan.enabled ? `每 ${a.postPlan.minGapMin}~${a.postPlan.maxGapMin} 分钟<div class="mut">下次 ${a.postPlan.nextAt ? rel(a.postPlan.nextAt) : '-'}</div>` : '<span class="mut">关</span>';
+    return `<tr><td><b>@${esc(a.displayHandle || a.handle)}</b></td><td>${st}</td>
+      <td>${c.follow}/${l.follow} · ${c.like}/${l.like} · ${c.reply}/${l.reply} · ${c.post}/${l.post}</td>
+      <td>${a.activeHours[0]}:00 – ${a.activeHours[1]}:00</td><td>${pp}</td>
+      <td>任务 ${a.queuedTasks} · 帖子 ${a.queuedPosts}</td>
+      <td style="white-space:nowrap"><span class="btn ghost" data-act="acc-edit" data-id="${esc(a.handle)}">设置</span>${a.paused ? `<span class="btn ghost" data-act="acc-resume" data-id="${esc(a.handle)}">解除暂停</span>` : ''}<span class="btn red" data-act="acc-del" data-id="${esc(a.handle)}">删除</span></td></tr>`;
+  }).join('')}</table>` : '<p class="mut">还没有账号接入。</p>';
+
+  $('#agents').innerHTML = S.agents.length ? `<table><tr><th>Agent</th><th>X 账号</th><th>状态</th><th>版本</th></tr>${S.agents.map((g) => `<tr><td class="mut">${esc(g.agentId.slice(0, 8))}</td><td>${g.handle ? '@' + esc(g.handle) : '-'}</td><td>${g.online ? '<span class="tag g">在线</span>' : '<span class="tag">离线</span>'} ${g.problem ? `<span class="tag r">${esc(g.problem)}</span>` : ''} <span class="mut">${rel(g.lastSeen)}</span></td><td class="mut">${esc(g.version)}</td></tr>`).join('')}</table>` : '<p class="mut">没有插件连接过。</p>';
+
+  // 账号下拉
+  document.querySelectorAll('.acct-select').forEach((sel) => {
+    const v = sel.value;
+    sel.innerHTML = accs.map((a) => `<option value="${esc(a.handle)}">@${esc(a.displayHandle || a.handle)}</option>`).join('');
+    if (v) sel.value = v;
+  });
+
+  // 规则
+  $('#rules').innerHTML = S.rules.length ? S.rules.map((r) => `<div class="card">
+    <div style="display:flex;justify-content:space-between;align-items:center">
+      <div><b>${esc(r.name)}</b> ${r.enabled ? '<span class="tag g">启用</span>' : '<span class="tag">停用</span>'} <span class="mut">@${esc(r.account)}</span></div>
+      <div><span class="btn ghost" data-act="rule-run" data-id="${r.id}">立即跑一轮</span><span class="btn ghost" data-act="rule-toggle" data-id="${r.id}">${r.enabled ? '停用' : '启用'}</span><span class="btn ghost" data-act="rule-edit" data-id="${r.id}">编辑</span><span class="btn red" data-act="rule-del" data-id="${r.id}">删除</span></div>
+    </div>
+    <div style="margin-top:6px">搜索 <code>${esc(r.query)}</code>（${r.searchMode === 'top' ? '热门' : '最新'}），每 ${r.everyMinMin}~${r.everyMaxMin} 分钟一轮，每轮 ${r.followsPerRun} 人，人与人间隔 ${r.gapMinSec}~${r.gapMaxSec} 秒；
+      动作：${[r.follow && '关注', r.like && '点赞', r.reply && `评论(${Math.round(r.replyProb * 100)}%，${r.replyTemplates.length} 条模板)`].filter(Boolean).join(' + ') || '无'}</div>
+    <div class="mut">上一轮 ${rel(r.lastRunAt)} · 下一轮 ${r.enabled ? (r.nextRunAt ? rel(r.nextRunAt) : '账号在线时立即') : '-'} · ${esc(r.lastResult)}</div>
+  </div>`).join('') : '<p class="mut">还没有规则。</p>';
+
+  // 帖子
+  const f = $('#pFilter').value;
+  const posts = S.posts.filter((p) => !f || p.status === f);
+  $('#posts').innerHTML = posts.length ? `<table><tr><th>状态</th><th>账号</th><th>内容</th><th>时间</th><th></th></tr>${posts.map((p) => `<tr>
+    <td>${tag(p.status)}${p.error ? `<div class="mut" style="color:var(--r)">${esc(p.error)}</div>` : ''}</td>
+    <td>@${esc(p.account)}</td>
+    <td class="pre">${esc(p.text)}</td>
+    <td class="mut" style="white-space:nowrap">${p.status === 'done' ? '发于 ' + fmt(p.postedAt) + (p.url ? `<br><a href="${esc(p.url)}" target="_blank">查看</a>` : '') : p.scheduleAt ? '定时 ' + fmt(p.scheduleAt) : '排队中'}<br>来源 ${esc(p.source)}</td>
+    <td style="white-space:nowrap">${['queued', 'failed'].includes(p.status) ? `<span class="btn ghost" data-act="post-edit" data-id="${p.id}">改</span>` : ''}${p.status === 'failed' ? `<span class="btn ghost" data-act="post-retry" data-id="${p.id}">重试</span>` : ''}${p.status !== 'sending' ? `<span class="btn red" data-act="post-del" data-id="${p.id}">删</span>` : ''}</td>
+  </tr>`).join('')}</table>` : '<p class="mut">没有帖子。</p>';
+
+  // 任务
+  $('#tasks').innerHTML = `<table><tr><th>时间</th><th>账号</th><th>类型</th><th>内容</th><th>状态</th><th></th></tr>${S.tasks.map((t) => {
+    const p = t.payload || {};
+    const desc = t.type === 'search' ? `搜索 ${esc(p.query)}${t.result ? ` → ${t.result.count} 条` : ''}`
+      : t.type === 'post' ? esc((p.text || '').slice(0, 60))
+      : `@${esc(p.handle)} ${[p.doFollow && '关注', p.doLike && '点赞', p.replyText && '评论「' + esc(p.replyText) + '」'].filter(Boolean).join('+')}`;
+    return `<tr><td class="mut" style="white-space:nowrap">${t.status === 'queued' ? '计划 ' + fmt(t.notBefore) + '<br>' + rel(t.notBefore) : fmt(t.doneAt || t.startedAt)}</td><td>@${esc(t.account)}</td><td>${TYPE[t.type] || t.type}</td><td>${desc}${t.error ? `<div class="mut" style="color:var(--r)">${esc(t.error)}</div>` : ''}</td><td>${tag(t.status)}</td><td>${t.status === 'queued' ? `<span class="btn red" data-act="task-cancel" data-id="${t.id}">取消</span>` : ''}</td></tr>`;
+  }).join('')}</table>`;
+
+  // 日志
+  $('#logs').innerHTML = `<table><tr><th>时间</th><th>级别</th><th>账号</th><th>内容</th></tr>${S.logs.map((l) => `<tr><td class="mut" style="white-space:nowrap">${fmt(l.ts)}</td><td>${l.level === 'error' ? '<span class="tag r">错误</span>' : l.level === 'warn' ? '<span class="tag y">警告</span>' : '<span class="tag">信息</span>'}</td><td>${l.account ? '@' + esc(l.account) : ''}</td><td>${esc(l.msg)}</td></tr>`).join('')}</table>`;
+
+  if (document.activeElement !== $('#cExpire') && document.activeElement !== $('#cPause')) {
+    $('#cExpire').value = S.config.taskExpireMinutes;
+    $('#cPause').value = S.config.pauseHoursOnFatal;
+  }
+}
+
+async function refresh() {
+  try {
+    S = await api('GET', '/api/state');
+    render();
+    $('#conn').textContent = '已连接 · ' + new Date().toLocaleTimeString('zh-CN', { hour12: false });
+  } catch (e) {
+    $('#conn').textContent = '连接失败：' + e.message;
+  }
+}
+
+// ---------- 交互 ----------
+document.querySelectorAll('nav button').forEach((b) => b.onclick = () => {
+  document.querySelectorAll('nav button').forEach((x) => x.classList.toggle('on', x === b));
+  document.querySelectorAll('main section').forEach((s) => s.hidden = s.id !== 'tab-' + b.dataset.tab);
+});
+document.querySelectorAll('[data-close]').forEach((b) => b.onclick = () => b.closest('dialog').close());
+$('#pFilter').onchange = render;
+$('#pText').oninput = () => {
+  const parts = $('#pBatch').checked ? $('#pText').value.split(/^\s*---\s*$/m) : [$('#pText').value];
+  $('#pCount').textContent = parts.map((t, i) => `${parts.length > 1 ? '#' + (i + 1) + ' ' : ''}${weight(t.trim())} 字符（普通账号上限 280）`).join('，');
+};
+
+const ACTS = {
+  'acc-edit': (id) => {
+    const a = S.accounts.find((x) => x.handle === id); editingAccount = id;
+    const f = $('#fAccount');
+    $('#aTitle').textContent = '@' + (a.displayHandle || a.handle);
+    f.enabled.checked = a.enabled; f.h0.value = a.activeHours[0]; f.h1.value = a.activeHours[1];
+    for (const k of ['follow', 'like', 'reply', 'post']) f[k].value = a.limits[k];
+    f.planOn.checked = a.postPlan.enabled; f.g0.value = a.postPlan.minGapMin; f.g1.value = a.postPlan.maxGapMin;
+    $('#dlgAccount').showModal();
+  },
+  'acc-resume': (id) => act(() => api('POST', `/api/accounts/${encodeURIComponent(id)}/resume`)),
+  'acc-del': (id) => confirm(`删除账号 @${id}？相关规则和排队任务也会删除（发帖队列保留）`) && act(() => api('DELETE', `/api/accounts/${encodeURIComponent(id)}`)),
+
+  'rule-new': () => openRule(null),
+  'rule-edit': (id) => openRule(S.rules.find((r) => r.id === id)),
+  'rule-run': (id) => act(() => api('POST', `/api/rules/${id}/run`)),
+  'rule-toggle': (id) => { const r = S.rules.find((x) => x.id === id); act(() => api('PATCH', `/api/rules/${id}`, { enabled: !r.enabled })); },
+  'rule-del': (id) => confirm('删除这条规则？') && act(() => api('DELETE', `/api/rules/${id}`)),
+
+  'post-add': () => {
+    const raw = $('#pText').value;
+    const texts = ($('#pBatch').checked ? raw.split(/^\s*---\s*$/m) : [raw]).map((t) => t.trim()).filter(Boolean);
+    if (!texts.length) return alert('内容为空');
+    const at = $('#pAt').value ? new Date($('#pAt').value).getTime() : null;
+    act(async () => {
+      await api('POST', '/api/posts', { account: $('#pAccount').value, texts, scheduleAt: at, source: 'ui' });
+      $('#pText').value = ''; $('#pAt').value = ''; $('#pCount').textContent = '';
+    });
+  },
+  'post-edit': (id) => {
+    const p = S.posts.find((x) => x.id === id);
+    const t = prompt('修改内容：', p.text);
+    if (t && t.trim()) act(() => api('PATCH', `/api/posts/${id}`, { text: t }));
+  },
+  'post-retry': (id) => act(() => api('POST', `/api/posts/${id}/retry`)),
+  'post-del': (id) => confirm('删除这条帖子？') && act(() => api('DELETE', `/api/posts/${id}`)),
+  'task-cancel': (id) => act(() => api('POST', `/api/tasks/${id}/cancel`)),
+
+  'token-show': () => $('#tokenView').textContent = TOKEN,
+  'token-copy': () => navigator.clipboard.writeText(TOKEN).then(() => alert('已复制')),
+  'config-save': () => act(() => api('PATCH', '/api/config', { taskExpireMinutes: +$('#cExpire').value, pauseHoursOnFatal: +$('#cPause').value })),
+};
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-act]');
+  if (b) ACTS[b.dataset.act]?.(b.dataset.id, b);
+});
+
+$('#fAccount').onsubmit = (e) => {
+  e.preventDefault();
+  const f = e.target;
+  act(async () => {
+    await api('PATCH', `/api/accounts/${encodeURIComponent(editingAccount)}`, {
+      enabled: f.enabled.checked,
+      activeHours: [+f.h0.value, +f.h1.value],
+      limits: { follow: +f.follow.value, like: +f.like.value, reply: +f.reply.value, post: +f.post.value },
+      postPlan: { enabled: f.planOn.checked, minGapMin: +f.g0.value, maxGapMin: +f.g1.value },
+    });
+    $('#dlgAccount').close();
+  });
+};
+
+const RULE_NEW = { name: '互关', query: '#蓝v互关', searchMode: 'live', everyMinMin: 60, everyMaxMin: 90, followsPerRun: 3, gapMinSec: 60, gapMaxSec: 180, follow: true, like: true, reply: false, replyProb: 1, replyTemplates: [], enabled: false };
+function openRule(r) {
+  editingRule = r ? r.id : null;
+  const v = r || RULE_NEW, f = $('#fRule');
+  $('#rTitle').textContent = r ? '编辑互动规则' : '新建互动规则';
+  for (const k of ['name', 'query', 'searchMode', 'everyMinMin', 'everyMaxMin', 'followsPerRun', 'gapMinSec', 'gapMaxSec']) f[k].value = v[k];
+  for (const k of ['follow', 'like', 'reply', 'enabled']) f[k].checked = v[k];
+  if (r) f.account.value = r.account;
+  f.replyPct.value = Math.round(v.replyProb * 100);
+  f.replyTemplates.value = v.replyTemplates.join('\n');
+  $('#dlgRule').showModal();
+}
+$('#fRule').onsubmit = (e) => {
+  e.preventDefault();
+  const f = e.target;
+  const body = {
+    name: f.name.value, account: f.account.value, query: f.query.value, searchMode: f.searchMode.value,
+    everyMinMin: +f.everyMinMin.value, everyMaxMin: +f.everyMaxMin.value, followsPerRun: +f.followsPerRun.value,
+    gapMinSec: +f.gapMinSec.value, gapMaxSec: +f.gapMaxSec.value,
+    follow: f.follow.checked, like: f.like.checked, reply: f.reply.checked, enabled: f.enabled.checked,
+    replyProb: +f.replyPct.value / 100, replyTemplates: f.replyTemplates.value.split('\n'),
+  };
+  act(async () => {
+    await (editingRule ? api('PATCH', `/api/rules/${editingRule}`, body) : api('POST', '/api/rules', body));
+    $('#dlgRule').close();
+  });
+};
+
+refresh();
+setInterval(refresh, 5000);
+</script>
+</body>
+</html>

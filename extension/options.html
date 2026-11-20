@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>XAgent</title>
+<style>
+  body { font: 13px/1.5 -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; width: 340px; margin: 12px; color: #111; }
+  h1 { font-size: 16px; margin: 0 0 10px; }
+  label { display: block; margin: 8px 0 2px; color: #555; }
+  input[type=text], input[type=password] { width: 100%; box-sizing: border-box; padding: 5px 6px; border: 1px solid #ccc; border-radius: 4px; }
+  .row { display: flex; gap: 8px; margin-top: 10px; align-items: center; }
+  button { padding: 5px 12px; border: 1px solid #1d9bf0; background: #1d9bf0; color: #fff; border-radius: 4px; cursor: pointer; }
+  button.ghost { background: #fff; color: #1d9bf0; }
+  #status { margin-top: 12px; padding: 8px; background: #f5f7f9; border-radius: 6px; white-space: pre-wrap; word-break: break-all; }
+</style>
+</head>
+<body>
+  <h1>XAgent 插件</h1>
+  <label>控制服务地址</label>
+  <input id="serverUrl" type="text" placeholder="http://127.0.0.1:7777">
+  <label>Token（控制台「设置」页复制）</label>
+  <input id="token" type="password">
+  <div class="row"><label style="margin:0"><input id="enabled" type="checkbox"> 启用 Agent</label></div>
+  <div class="row">
+    <button id="save">保存</button>
+    <button id="poll" class="ghost">立即轮询</button>
+  </div>
+  <div id="status">加载中…</div>
+  <script src="options.js"></script>
+</body>
+</html>

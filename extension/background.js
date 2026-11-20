@@ -1,0 +1,210 @@
+// 插件 Agent：每 30 秒轮询本地控制服务，领取任务，在专用窗口里执行，回报结果。
+const DEFAULTS = { serverUrl: 'http://127.0.0.1:7777', token: '', enabled: true };
+const HANDLE_TTL = 10 * 60_000;
+let busy = false;
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const rand = (a, b) => a + Math.random() * (b - a);
+
+function setup() {
+  chrome.alarms.create('poll', { periodInMinutes: 0.5, delayInMinutes: 0.1 });
+}
+chrome.runtime.onInstalled.addListener(setup);
+chrome.runtime.onStartup.addListener(setup);
+chrome.alarms.onAlarm.addListener((a) => a.name === 'poll' && cycle());
+chrome.runtime.onMessage.addListener((m, _s, reply) => {
+  if (m?.type === 'pollNow') {
+    chrome.storage.session.remove('handleCache').then(() => cycle()).then(() => reply({ ok: true }));
+    return true;
+  }
+});
+
+async function cfg() {
+  return { ...DEFAULTS, ...(await chrome.storage.local.get(['serverUrl', 'token', 'enabled'])) };
+}
+
+async function setStatus(patch) {
+  const { status = {} } = await chrome.storage.local.get('status');
+  await chrome.storage.local.set({ status: { ...status, ...patch, updatedAt: Date.now() } });
+}
+
+async function agentId() {
+  let { agentId } = await chrome.storage.local.get('agentId');
+  if (!agentId) {
+    agentId = crypto.randomUUID();
+    await chrome.storage.local.set({ agentId });
+  }
+  return agentId;
+}
+
+async function api(c, path, body) {
+  const r = await fetch(c.serverUrl.replace(/\/$/, '') + path, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-token': c.token },
+    body: JSON.stringify(body),
+  });
+  if (!r.ok) throw new Error(`服务返回 ${r.status}: ${(await r.text().catch(() => '')).slice(0, 150)}`);
+  return r.json();
+}
+
+// ---------- 专用工作窗口 ----------
+async function workTab() {
+  const { workTabId } = await chrome.storage.session.get('workTabId');
+  if (workTabId) {
+    try {
+      return (await chrome.tabs.get(workTabId)).id;
+    } catch {}
+  }
+  const w = await chrome.windows.create({ url: 'about:blank', focused: false, width: 1200, height: 900 });
+  const id = w.tabs[0].id;
+  await chrome.storage.session.set({ workTabId: id });
+  await navigate(id, 'https://x.com/home');
+  return id;
+}
+
+function waitLoad(tabId, timeout = 45000) {
+  return new Promise((resolve) => {
+    let done = false;
+    const fin = () => {
+      if (done) return;
+      done = true;
+      chrome.tabs.onUpdated.removeListener(l);
+      clearTimeout(to);
+      resolve();
+    };
+    const l = (id, info) => id === tabId && info.status === 'complete' && fin();
+    chrome.tabs.onUpdated.addListener(l);
+    const to = setTimeout(fin, timeout);
+  });
+}
+
+async function navigate(tabId, url) {
+  const loaded = waitLoad(tabId);
+  await chrome.tabs.update(tabId, { url });
+  await loaded;
+  await sleep(rand(2500, 4500));
+}
+
+async function page(tabId, name, ...args) {
+  await chrome.scripting.executeScript({ target: { tabId }, files: ['page-lib.js'] });
+  const [r] = await chrome.scripting.executeScript({
+    target: { tabId },
+    args: [name, args],
+    func: async (name, args) => {
+      try {
+        return await globalThis.__xa[name](...args);
+      } catch (e) {
+        return { ok: false, error: 'EXCEPTION: ' + ((e && e.message) || e) };
+      }
+    },
+  });
+  return r?.result ?? { ok: false, error: 'NO_RESULT' };
+}
+
+async function currentHandle(tabId) {
+  const { handleCache } = await chrome.storage.session.get('handleCache');
+  if (handleCache?.handle && Date.now() - handleCache.at < HANDLE_TTL) return handleCache;
+  const tab = await chrome.tabs.get(tabId);
+  if (!/^https:\/\/x\.com\//.test(tab.url || '')) await navigate(tabId, 'https://x.com/home');
+  const r = await page(tabId, 'whoami');
+  const out = { handle: r.handle || null, problem: r.problem || r.error || '', at: Date.now() };
+  await chrome.storage.session.set({ handleCache: out });
+  return out;
+}
+
+// ---------- 任务执行 ----------
+async function execTask(tabId, t) {
+  const p = t.payload;
+
+  if (t.type === 'search') {
+    await navigate(tabId, `https://x.com/search?q=${encodeURIComponent(p.query)}&src=typed_query${p.mode === 'top' ? '' : '&f=live'}`);
+    const r = await page(tabId, 'collectTweets', p.limit || 20, 8);
+    return r.ok ? { ok: true, data: { tweets: r.tweets } } : r;
+  }
+
+  if (t.type === 'post') {
+    await navigate(tabId, 'https://x.com/compose/post');
+    const r = await page(tabId, 'post', p.text);
+    return r.ok ? { ok: true, data: { url: r.url } } : r;
+  }
+
+  if (t.type === 'engage') {
+    const data = { liked: false, alreadyLiked: false, replied: false, followed: false, alreadyFollowing: false };
+    const errors = [];
+    const step = (name, r) => {
+      if (!r.ok) errors.push(`${name}: ${r.error}`);
+      return r;
+    };
+    if (p.doLike || p.replyText) {
+      await navigate(tabId, p.url);
+      if (p.doLike) {
+        const r = step('点赞', await page(tabId, 'like', p.tweetId));
+        if (r.fatal) return { ok: false, fatal: true, error: r.error, data };
+        data.liked = !!r.liked;
+        data.alreadyLiked = !!r.alreadyLiked;
+      }
+      if (p.replyText) {
+        await sleep(rand(3000, 8000));
+        const r = step('评论', await page(tabId, 'reply', p.tweetId, p.replyText));
+        if (r.fatal) return { ok: false, fatal: true, error: r.error, data };
+        data.replied = !!r.replied;
+      }
+    }
+    if (p.doFollow) {
+      await sleep(rand(3000, 10000));
+      await navigate(tabId, `https://x.com/${encodeURIComponent(p.handle)}`);
+      const r = step('关注', await page(tabId, 'follow', p.handle));
+      if (r.fatal) return { ok: false, fatal: true, error: r.error, data };
+      data.followed = !!r.followed;
+      data.alreadyFollowing = !!r.alreadyFollowing;
+    }
+    const any = Object.values(data).some(Boolean);
+    return { ok: errors.length === 0 || any, data, error: errors.join('; ') };
+  }
+
+  return { ok: false, error: 'UNKNOWN_TASK ' + t.type };
+}
+
+async function cycle() {
+  if (busy) return;
+  busy = true;
+  // 执行任务期间定期调用扩展 API，防止 service worker 被回收
+  const keep = setInterval(() => chrome.runtime.getPlatformInfo(), 20000);
+  try {
+    const c = await cfg();
+    if (!c.enabled) return void (await setStatus({ state: '已暂停' }));
+    if (!c.token) return void (await setStatus({ state: '未配置 token' }));
+    const id = await agentId();
+    for (let i = 0; i < 20; i++) {
+      const tabId = await workTab();
+      const who = await currentHandle(tabId);
+      const res = await api(c, '/api/agent/poll', {
+        agentId: id,
+        handle: who.handle,
+        problem: who.problem,
+        version: chrome.runtime.getManifest().version,
+      });
+      await setStatus({ state: who.handle ? '在线' : '未登录 X', handle: who.handle, problem: who.problem, lastPoll: Date.now(), lastError: '' });
+      if (!res.task) break;
+      const t = res.task;
+      await setStatus({ current: `${t.type} (${t.id})` });
+      let out;
+      try {
+        out = await execTask(tabId, t);
+      } catch (e) {
+        out = { ok: false, error: 'EXCEPTION: ' + (e?.message || e) };
+      }
+      await api(c, '/api/agent/result', { agentId: id, taskId: t.id, ...out });
+      await setStatus({ current: '', lastTask: `${new Date().toLocaleTimeString()} ${t.type} ${out.ok ? '成功' : '失败 ' + (out.error || '')}` });
+      if (out.fatal) {
+        await chrome.storage.session.remove('handleCache');
+        break;
+      }
+    }
+  } catch (e) {
+    await setStatus({ state: '错误', lastError: String(e?.message || e) });
+  } finally {
+    clearInterval(keep);
+    busy = false;
+  }
+}

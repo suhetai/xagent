@@ -1,0 +1,199 @@
+// 注入到 x.com 页面（插件隔离世界）的操作函数库。每次导航后由 background 重新注入。
+// 所有函数返回 { ok, ... } 或 { ok:false, error, fatal }，不抛异常。
+(() => {
+  if (globalThis.__xa) return;
+
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const rand = (a, b) => a + Math.random() * (b - a);
+  const $ = (s, r = document) => r.querySelector(s);
+  const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+  const txt = (e) => (e ? (e.innerText ?? e.textContent ?? '') : '');
+
+  async function waitFor(fn, timeout = 15000, step = 300) {
+    const end = Date.now() + timeout;
+    while (Date.now() < end) {
+      const v = fn();
+      if (v) return v;
+      await sleep(step);
+    }
+    return null;
+  }
+
+  const FATAL = new Set(['NOT_LOGGED_IN', 'ACCOUNT_LOCKED', 'RATE_LIMITED']);
+  const fail = (code, extra = '') => ({ ok: false, error: code + (extra ? ': ' + extra : ''), fatal: FATAL.has(code) });
+
+  function problem() {
+    const p = location.pathname;
+    if (p.startsWith('/i/flow/login') || p === '/login' || p === '/' || $('[data-testid="loginButton"]')) return 'NOT_LOGGED_IN';
+    if (p.startsWith('/account/access') || p.startsWith('/account/suspended')) return 'ACCOUNT_LOCKED';
+    return null;
+  }
+
+  const toast = () => $$('[data-testid="toast"]').map((e) => txt(e).trim()).join(' | ');
+
+  // 限流/风控提示（中英文）
+  function limitHit() {
+    const t = [toast(), txt($('[role="alertdialog"]')), txt($('[data-testid="sheetDialog"]'))].join(' ');
+    return /rate limit|daily limit|reached your limit|try again later|unusual activity|unable to follow more|稍后再试|上限|无法关注更多|异常活动|暂时受限/i.test(t)
+      ? t.replace(/\s+/g, ' ').slice(0, 200)
+      : '';
+  }
+
+  async function click(el) {
+    el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    await sleep(rand(500, 1200));
+    el.click();
+  }
+
+  function editor(root = document) {
+    const box = root.querySelector('[data-testid="tweetTextarea_0"]');
+    if (!box) return null;
+    return box.isContentEditable ? box : box.querySelector('[contenteditable="true"]') || box;
+  }
+
+  // X 的输入框是 Draft.js，直接改 DOM 不生效。优先模拟粘贴（支持换行），失败再用 insertText。
+  async function insertText(ed, text) {
+    ed.focus();
+    await sleep(300);
+    const dt = new DataTransfer();
+    dt.setData('text/plain', text);
+    ed.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+    await sleep(800);
+    if (!ed.innerText.trim()) {
+      ed.focus();
+      document.execCommand('insertText', false, text);
+      await sleep(800);
+    }
+    return !!ed.innerText.trim();
+  }
+
+  const enabledBtn = (sel) => {
+    const b = $(sel);
+    return b && !b.disabled && b.getAttribute('aria-disabled') !== 'true' ? b : null;
+  };
+
+  function articleFor(tweetId) {
+    return $$('article[data-testid="tweet"]').find((a) => a.querySelector(`a[href*="/status/${tweetId}"] time`)) || null;
+  }
+
+  const api = {
+    async whoami() {
+      const r = await waitFor(() => $('a[data-testid="AppTabBar_Profile_Link"]') || (problem() ? 'P' : null), 20000);
+      const pr = problem();
+      if (pr) return { ok: true, handle: null, problem: pr };
+      if (!r || r === 'P') return { ok: true, handle: null, problem: 'UNKNOWN_PAGE' };
+      return { ok: true, handle: r.getAttribute('href').replace(/^\//, ''), problem: '' };
+    },
+
+    async collectTweets(limit = 20, maxScrolls = 8) {
+      const first = await waitFor(() => $('article[data-testid="tweet"]') || $('[data-testid="emptyState"]') || problem(), 25000);
+      const pr = problem();
+      if (pr) return fail(pr);
+      if (!first) return fail('SEARCH_TIMEOUT');
+      const found = new Map();
+      const grab = () => {
+        for (const art of $$('article[data-testid="tweet"]')) {
+          if (art.querySelector('[data-testid="socialContext"]')) continue; // 转推/置顶
+          const a = $$('a[href*="/status/"]', art).find((x) => x.querySelector('time'));
+          const m = a?.getAttribute('href').match(/^\/([^/]+)\/status\/(\d+)/);
+          if (!m || found.has(m[2])) continue;
+          found.set(m[2], { handle: m[1], tweetId: m[2], text: txt($('[data-testid="tweetText"]', art)).slice(0, 200) });
+        }
+      };
+      for (let i = 0; i <= maxScrolls; i++) {
+        grab();
+        if (found.size >= limit || $('[data-testid="emptyState"]')) break;
+        window.scrollBy({ top: innerHeight * rand(0.7, 1.3), behavior: 'smooth' });
+        await sleep(rand(1500, 3000));
+      }
+      return { ok: true, tweets: [...found.values()].slice(0, limit) };
+    },
+
+    async like(tweetId) {
+      const art = await waitFor(() => articleFor(tweetId) || problem(), 20000);
+      const pr = problem();
+      if (pr) return fail(pr);
+      if (!art) return fail('TWEET_NOT_FOUND');
+      if ($('[data-testid="unlike"]', art)) return { ok: true, liked: false, alreadyLiked: true };
+      const btn = $('[data-testid="like"]', art);
+      if (!btn) return fail('LIKE_BUTTON_NOT_FOUND');
+      await click(btn);
+      const ok = await waitFor(() => articleFor(tweetId)?.querySelector('[data-testid="unlike"]'), 6000);
+      const lim = limitHit();
+      if (lim) return fail('RATE_LIMITED', lim);
+      return ok ? { ok: true, liked: true } : fail('LIKE_NOT_CONFIRMED', toast());
+    },
+
+    async reply(tweetId, text) {
+      await waitFor(() => articleFor(tweetId) || problem(), 20000);
+      const pr = problem();
+      if (pr) return fail(pr);
+      const box = await waitFor(() => $('[data-testid="tweetTextarea_0"]'), 15000);
+      if (!box) return fail('REPLY_BOX_NOT_FOUND', '可能对方限制了回复');
+      box.scrollIntoView({ block: 'center' });
+      box.click();
+      await sleep(rand(600, 1200));
+      const ed = editor();
+      if (!ed || !(await insertText(ed, text))) return fail('TEXT_INSERT_FAILED');
+      await sleep(rand(1000, 2500));
+      const btn = await waitFor(() => enabledBtn('[data-testid="tweetButtonInline"]'), 6000);
+      if (!btn) return fail('REPLY_BUTTON_DISABLED');
+      await click(btn);
+      const done = await waitFor(() => {
+        const e = editor();
+        return !e || !e.innerText.trim();
+      }, 15000);
+      const lim = limitHit();
+      if (lim) return fail('RATE_LIMITED', lim);
+      return done ? { ok: true, replied: true } : fail('REPLY_NOT_CONFIRMED', toast());
+    },
+
+    async follow(handle) {
+      const h = handle.toLowerCase();
+      const find = () => {
+        const col = $('[data-testid="primaryColumn"]') || document;
+        const btns = $$('[data-testid$="-follow"],[data-testid$="-unfollow"],[data-testid$="-cancel"]', col);
+        return (
+          btns.find((b) => (b.getAttribute('aria-label') || '').toLowerCase().includes('@' + h)) ||
+          $$('[data-testid="placementTracking"] [data-testid$="-follow"],[data-testid="placementTracking"] [data-testid$="-unfollow"]', col)[0] ||
+          null
+        );
+      };
+      const btn = await waitFor(() => find() || problem() || ($('[data-testid="emptyState"]') ? 'EMPTY' : null), 20000);
+      const pr = problem();
+      if (pr) return fail(pr);
+      if (!btn) return fail('FOLLOW_BUTTON_NOT_FOUND');
+      if (btn === 'EMPTY') return fail('USER_NOT_FOUND');
+      if (/-(unfollow|cancel)$/.test(btn.getAttribute('data-testid'))) return { ok: true, followed: false, alreadyFollowing: true };
+      await click(btn);
+      const ok = await waitFor(() => /-(unfollow|cancel)$/.test(find()?.getAttribute('data-testid') || ''), 8000);
+      const lim = limitHit();
+      if (lim) return fail('RATE_LIMITED', lim);
+      return ok ? { ok: true, followed: true } : fail('FOLLOW_NOT_CONFIRMED', toast());
+    },
+
+    async post(text) {
+      const ed = await waitFor(() => editor($('[role="dialog"]') || document) || problem(), 20000);
+      const pr = problem();
+      if (pr) return fail(pr);
+      if (!ed) return fail('COMPOSER_NOT_FOUND');
+      ed.click();
+      if (!(await insertText(ed, text))) return fail('TEXT_INSERT_FAILED');
+      await sleep(rand(1000, 2500));
+      const btn = await waitFor(() => enabledBtn('[data-testid="tweetButton"]') || enabledBtn('[data-testid="tweetButtonInline"]'), 6000);
+      if (!btn) return fail('POST_BUTTON_DISABLED', '可能超出字数限制');
+      await click(btn);
+      const done = await waitFor(() => {
+        const e = editor();
+        return !e || !e.innerText.trim();
+      }, 15000);
+      const lim = limitHit();
+      if (lim) return fail('RATE_LIMITED', lim);
+      if (!done) return fail('POST_NOT_CONFIRMED', toast());
+      const link = await waitFor(() => $('[data-testid="toast"] a[href*="/status/"]'), 4000);
+      return { ok: true, url: link ? new URL(link.getAttribute('href'), location.origin).href : null };
+    },
+  };
+
+  globalThis.__xa = api;
+})();

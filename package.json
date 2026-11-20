@@ -1,0 +1,12 @@
+{
+  "name": "xagent",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "本地多账号 X 定时发帖/互动控制台 + Chrome 插件 Agent",
+  "engines": { "node": ">=20.11" },
+  "scripts": {
+    "start": "node server/index.js",
+    "cli": "node cli.js"
+  }
+}

@@ -1,0 +1,92 @@
+# XAgent
+
+在自己的 Mac 上统一管理多个 X 账号：定时发帖、按标签搜索后自动 关注 / 点赞 / 评论。
+
+```
+Mac
+├─ 控制服务 (node server/index.js, 127.0.0.1:7777)  ← Web 控制台 / CLI / 调度
+├─ Chrome Profile A ─ XAgent 插件 ─┐
+├─ Chrome Profile B ─ XAgent 插件 ─┼─ 每 30 秒轮询领取任务，在专用窗口里执行
+└─ ...                             ┘
+```
+
+- 服务端负责：规则调度、间隔随机化、每日上限、活跃时段、异常暂停。插件只执行单个动作。
+- 电脑或浏览器没开时什么都不做；积压超过「任务过期」时间的任务直接作废，不补做。
+- 零依赖，只需要 Node.js ≥ 20.11。数据都在 `data/db.json`。
+
+## 安装
+
+1. **启动服务**
+   ```bash
+   cd xagent
+   node server/index.js                # 前台运行试一下
+   ./scripts/install-macos.sh          # 或：注册为登录自启（launchd）
+   ```
+   打开 http://127.0.0.1:7777 ，在「设置」页复制 token。
+
+2. **每个账号一个 Chrome Profile**：Chrome 右上角头像 → 添加 → 新建 Profile，在里面登录对应的 X 账号。
+
+3. **在每个 Profile 里装插件**：`chrome://extensions` → 打开「开发者模式」→「加载已解压的扩展程序」→ 选 `xagent/extension` 目录。点插件图标，填 token，保存。
+   插件会打开一个专用的 X 窗口来执行任务（**不要关掉它，可以挪到一边**），几秒后账号就会出现在控制台。
+
+4. **在控制台配置**：
+   - 账号 → 设置：活跃时段、每日上限、定时发帖间隔
+   - 互动规则 → 新建：搜索词（如 `#蓝v互关`）、每轮间隔、每轮处理几个人、人与人间隔、关注/点赞/评论
+   - 发帖队列：手动添加、定时，或让 Claude 通过 CLI 添加
+
+## 部署方式 B：服务放在 Linux 服务器，Mac 通过 SSH 隧道连接（当前使用）
+
+```
+Linux 服务器                               Mac
+node server/index.js  127.0.0.1:7777  ◀── ssh -L 7777:127.0.0.1:7777 ──  Chrome 插件 → http://127.0.0.1:7777
+（tmux 常驻，Claude 用 cli.js 操作）                                       浏览器 → 控制台
+```
+
+- 服务只监听服务器的 127.0.0.1，不对外开放端口；访问全部走 SSH 加密隧道。
+- 插件里的服务地址保持 `http://127.0.0.1:7777`，不用改。
+- 服务器端：`./scripts/run-linux.sh start|stop|restart|status|log`（tmux 会话 `xagent`，时区默认 Asia/Shanghai，可用 `XAGENT_TZ` 改）。
+- Mac 端：把 `scripts/tunnel-macos.sh` 拷到 Mac，执行
+  `./tunnel-macos.sh install 用户名@服务器地址 [ssh端口]`
+  装成 launchd 常驻：登录后自动连、断线自动重连。需要 SSH 免密（密钥）登录。
+  临时测试也可以直接：`ssh -N -L 7777:127.0.0.1:7777 用户名@服务器地址`
+- 隧道断开 = Agent 离线：服务端不会下发任务，规则不会累积，过期任务作废，和关机效果一样。
+
+## 规则是怎么跑的
+
+```
+每 N~M 分钟一轮（账号在线且在活跃时段）
+  搜索标签（最新）→ 选出 K 个没处理过的发帖人（跳过自己、已关注、已排队的）
+  → 每人一个互动任务，间隔 X~Y 秒：打开该帖 → 点赞 →（按概率评论）→ 打开主页 → 关注
+每个动作执行前再检查一次每日上限；遇到限流/未登录/锁号提示 → 账号自动暂停 N 小时
+```
+
+## CLI
+
+```bash
+node cli.js status
+node cli.js post add --account myhandle --text "内容" [--at "2026-11-21 10:00"]
+node cli.js post add --account myhandle --file posts.txt     # 多条用单独一行 --- 分隔
+node cli.js posts --status queued
+node cli.js post edit <id> --text "..." | post rm <id> | post retry <id>
+node cli.js rules | rule run <id> | rule on <id> | rule off <id>
+node cli.js tasks -n 30 | logs -n 30
+```
+默认连 `http://127.0.0.1:7777`，token 自动读 `data/token`。远程操作时设 `XAGENT_URL` 和 `XAGENT_TOKEN`。
+
+## 风险说明（请读）
+
+- 这是浏览器内脚本自动化：点击是 JS 触发的（`isTrusted=false`），技术上可以被 X 识别。本项目**不做任何反检测**。
+- X 的平台操纵与垃圾信息政策明确禁止"互关/follow train"类行为和自动批量关注，执行这类规则的账号有被限流、要求验证、锁定的风险。默认上限已经设得很保守，调高前请想清楚。
+- 不要让自己的多个账号互相关注/点赞/评论，也不要让多个账号同一时间跑同样的规则。
+- 同样内容重复发、模板化评论，都容易被内容风控和用户举报。
+- X 页面结构变化会导致选择器失效；失败会在「任务」「日志」里看到具体错误码。
+
+## 错误码
+
+| 错误码 | 含义 |
+|---|---|
+| NOT_LOGGED_IN / ACCOUNT_LOCKED / RATE_LIMITED | 致命，账号自动暂停 |
+| *_NOT_FOUND | 页面元素没找到（页面改版、帖子被删、用户不存在） |
+| *_NOT_CONFIRMED | 点了但没看到成功状态，附带 X 的 toast 提示 |
+| POST_BUTTON_DISABLED | 发帖按钮不可点，通常是超字数（普通账号 280，中文算 2） |
+| TIMEOUT | 插件 10 分钟没回报（浏览器关了/卡住）；发帖任务会标失败，需人工确认是否已发 |
