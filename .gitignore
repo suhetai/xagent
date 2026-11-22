@@ -1,3 +1,4 @@
 data/
 node_modules/
 .DS_Store
+extension/local-config.json

@@ -12,6 +12,14 @@ const PORT = Number(process.env.XAGENT_PORT) || 7777;
 const HOST = process.env.XAGENT_HOST || '127.0.0.1';
 const ALLOWED_HOSTS = new Set(['127.0.0.1', 'localhost', ...(process.env.XAGENT_ALLOWED_HOSTS || '').split(',').filter(Boolean)]);
 const UI_FILE = path.join(import.meta.dirname, 'ui', 'index.html');
+const EXT_MANIFEST = path.join(import.meta.dirname, '..', 'extension', 'manifest.json');
+const extVersion = () => {
+  try {
+    return JSON.parse(fs.readFileSync(EXT_MANIFEST, 'utf8')).version;
+  } catch {
+    return '';
+  }
+};
 
 class HttpError extends Error {
   constructor(code, msg) {
@@ -178,6 +186,7 @@ function snapshot() {
   });
   return {
     now: Date.now(),
+    extVersion: extVersion(), // 仓库里最新的插件版本，用来标出没更新的 Agent
     config: { taskExpireMinutes: d.config.taskExpireMinutes, pauseHoursOnFatal: d.config.pauseHoursOnFatal },
     agents: Object.values(d.agents).map((g) => ({ ...g, online: Date.now() - g.lastSeen < core.ONLINE_MS })),
     accounts,

@@ -2,8 +2,15 @@ const $ = (id) => document.getElementById(id);
 
 async function load() {
   const c = await chrome.storage.local.get(['serverUrl', 'token', 'enabled']);
-  $('serverUrl').value = c.serverUrl || 'http://127.0.0.1:7777';
+  let lc = {};
+  try {
+    const r = await fetch(chrome.runtime.getURL('local-config.json'), { cache: 'no-store' });
+    if (r.ok) lc = await r.json();
+  } catch {}
+  $('serverUrl').value = c.serverUrl || '';
+  $('serverUrl').placeholder = lc.serverUrl || 'http://127.0.0.1:7777';
   $('token').value = c.token || '';
+  $('token').placeholder = lc.token ? '已从本地配置读取，留空即可' : '';
   $('enabled').checked = c.enabled !== false;
 }
 
@@ -11,6 +18,7 @@ async function showStatus() {
   const { status = {} } = await chrome.storage.local.get('status');
   const t = (ts) => (ts ? new Date(ts).toLocaleTimeString() : '-');
   $('status').textContent = [
+    `插件版本：${chrome.runtime.getManifest().version}`,
     `状态：${status.state || '-'}`,
     `X 账号：${status.handle ? '@' + status.handle : '-'}${status.problem ? '（' + status.problem + '）' : ''}`,
     `上次轮询：${t(status.lastPoll)}`,
@@ -24,7 +32,7 @@ async function showStatus() {
 
 $('save').onclick = async () => {
   await chrome.storage.local.set({
-    serverUrl: $('serverUrl').value.trim() || 'http://127.0.0.1:7777',
+    serverUrl: $('serverUrl').value.trim(), // 留空 = 用本地配置 / 默认地址
     token: $('token').value.trim(),
     enabled: $('enabled').checked,
   });

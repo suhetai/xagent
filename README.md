@@ -63,6 +63,16 @@ node server/index.js  127.0.0.1:7777  ◀── ssh -L 7777:127.0.0.1:7777 ─�
 
 执行中的任务会在**下一步之前**中止（每次打开页面、每次点击之前都会检查），最多再完成正在进行的那一下点击。发帖一旦点了发送就无法撤回；被停止的发帖标为失败，提示你去 X 上确认是否已发出。恢复：账号页点「启用」，插件弹窗重新勾选「启用 Agent」并保存。
 
+## Mac 自动更新插件（推荐）
+
+```bash
+cd xagent && ./scripts/autoupdate-macos.sh install cc /ethan/devops/xagent
+```
+- launchd 每 5 分钟 `git pull`；插件发现文件变了，空闲时自己重载（三个 Profile 都会），不用再点刷新。
+- 同时从服务器取 token 写进 `extension/local-config.json`（不进 git）。**新号只需要：新建 Chrome Profile → 登录 X → 加载已解压的扩展程序选 `extension/` 目录**，不用填 token。
+- 控制台「账号」页的 Agent 列表会把没更新到最新版的插件标红。
+- `status` 看最近一次更新，`uninstall` 关掉。
+
 ## 规则是怎么跑的
 
 - 一条规则可以选多个账号，或勾「全部账号」（以后新接入的号自动加入）。每个号独立运行、各自随机时间，控制台规则卡片里逐个号显示下一轮和上次结果。

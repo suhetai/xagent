@@ -12,7 +12,11 @@ class Aborted extends Error {}
 function setup() {
   chrome.alarms.create('poll', { periodInMinutes: 0.5, delayInMinutes: 0.1 });
 }
-chrome.runtime.onInstalled.addListener(setup);
+chrome.runtime.onInstalled.addListener(async () => {
+  setup();
+  // 安装/重载时记下当前代码指纹，之后磁盘文件变了就知道该重载了
+  await chrome.storage.local.set({ codeFingerprint: await diskFingerprint(), pendingFingerprint: null });
+});
 chrome.runtime.onStartup.addListener(setup);
 chrome.alarms.onAlarm.addListener((a) => a.name === 'poll' && cycle());
 chrome.runtime.onMessage.addListener((m, _s, reply) => {
@@ -26,8 +30,59 @@ chrome.runtime.onMessage.addListener((m, _s, reply) => {
   }
 });
 
+// 插件目录里的 local-config.json（由 Mac 上的 autoupdate 脚本生成，不进 git）：新 Profile 加载插件后免填 token
+async function localConfig() {
+  try {
+    const r = await fetch(chrome.runtime.getURL('local-config.json'), { cache: 'no-store' });
+    return r.ok ? await r.json() : {};
+  } catch {
+    return {};
+  }
+}
+
 async function cfg() {
-  return { ...DEFAULTS, ...(await chrome.storage.local.get(['serverUrl', 'token', 'enabled'])) };
+  const stored = await chrome.storage.local.get(['serverUrl', 'token', 'enabled']);
+  for (const k of ['serverUrl', 'token']) if (!stored[k]) delete stored[k]; // 没手动填的用本地配置
+  const lc = await localConfig();
+  const fromFile = {};
+  if (typeof lc.serverUrl === 'string' && lc.serverUrl) fromFile.serverUrl = lc.serverUrl;
+  if (typeof lc.token === 'string' && lc.token) fromFile.token = lc.token;
+  return { ...DEFAULTS, ...fromFile, ...stored };
+}
+
+// ---------- 自动更新：Mac 上 git pull 改了插件文件后，空闲时自己重载 ----------
+const CODE_FILES = ['manifest.json', 'background.js', 'page-lib.js', 'options.html', 'options.js'];
+async function diskFingerprint() {
+  let all = '';
+  for (const f of CODE_FILES) {
+    const r = await fetch(chrome.runtime.getURL(f), { cache: 'no-store' });
+    all += f + '\n' + (await r.text()) + '\n';
+  }
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(all));
+  return [...new Uint8Array(buf)].slice(0, 8).map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+// 返回 true = 正在重载。连续两次检查（间隔一个轮询周期）指纹一致才重载，避免 git pull 写到一半就重载
+async function maybeSelfUpdate() {
+  const { codeFingerprint, pendingFingerprint } = await chrome.storage.local.get(['codeFingerprint', 'pendingFingerprint']);
+  const disk = await diskFingerprint().catch(() => null);
+  if (!disk) return false;
+  if (!codeFingerprint) {
+    await chrome.storage.local.set({ codeFingerprint: disk });
+    return false;
+  }
+  if (disk === codeFingerprint) {
+    if (pendingFingerprint) await chrome.storage.local.set({ pendingFingerprint: null });
+    return false;
+  }
+  if (pendingFingerprint !== disk) {
+    await chrome.storage.local.set({ pendingFingerprint: disk });
+    await setStatus({ state: '发现新版本，下个周期重载' });
+    return false;
+  }
+  await setStatus({ state: '正在重载以更新插件', current: '' });
+  chrome.runtime.reload();
+  return true;
 }
 
 async function setStatus(patch) {
@@ -199,6 +254,7 @@ async function cycle() {
   // 执行任务期间定期调用扩展 API，防止 service worker 被回收
   const keep = setInterval(() => chrome.runtime.getPlatformInfo(), 20000);
   try {
+    if (await maybeSelfUpdate()) return;
     let c = await cfg();
     if (!c.enabled) return void (await setStatus({ state: '已暂停', current: '' }));
     if (!c.token) return void (await setStatus({ state: '未配置 token' }));
