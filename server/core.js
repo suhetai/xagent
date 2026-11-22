@@ -405,7 +405,7 @@ export function agentPoll(body) {
     problem: body.problem || '',
     version: body.version || '',
     lastSeen: now,
-    env: { windowState: String(env.windowState || ''), tabFrozen: !!env.tabFrozen, tabDiscarded: !!env.tabDiscarded },
+    env: { windowState: String(env.windowState || ''), tabActive: env.tabActive !== false, tabFrozen: !!env.tabFrozen, tabDiscarded: !!env.tabDiscarded },
     offlineCount: prev.offlineCount || 0,
   };
   // 记录掉线：两次报到间隔超过离线阈值，说明这段时间插件没在工作，连同窗口状态写进日志方便排查

@@ -116,23 +116,44 @@ function withTimeout(promise, ms, label) {
   return Promise.race([promise, new Promise((_, rej) => (to = setTimeout(() => rej(new Error(label)), ms)))]).finally(() => clearTimeout(to));
 }
 
+// 工作标签：优先复用这个 Profile 里已经打开并登录的 x.com 标签，没有才新开。
+// 标签 id 存在 storage.local（插件重载后还在，不会每次重载都新开一个窗口）；
+// 浏览器重启后 id 可能被别的标签复用，所以只认「同一次浏览器会话」或「确实在 x.com 上」的标签。
+const X_URL = /^https:\/\/(x|twitter)\.com\//;
+
 async function workTab() {
-  const { workTabId } = await chrome.storage.session.get('workTabId');
+  const { workTabId } = await chrome.storage.local.get('workTabId');
+  const { workTabSession } = await chrome.storage.session.get('workTabSession');
   if (workTabId) {
     try {
       const t = await chrome.tabs.get(workTabId);
-      // 被内存节省丢弃的标签：重新加载；顺便确保不会再被自动丢弃
-      if (t.discarded) await chrome.tabs.reload(t.id);
-      if (t.autoDiscardable !== false) await chrome.tabs.update(t.id, { autoDiscardable: false });
-      return t.id;
+      if (workTabSession === workTabId || X_URL.test(t.url || t.pendingUrl || '')) return await prepTab(t);
     } catch {}
   }
-  const w = await chrome.windows.create({ url: 'about:blank', focused: false, width: 1200, height: 900 });
-  const id = w.tabs[0].id;
-  await chrome.storage.session.set({ workTabId: id });
-  await chrome.tabs.update(id, { autoDiscardable: false });
-  await navigate(id, 'https://x.com/home');
-  return id;
+  let pick = null;
+  const tabs = await chrome.tabs.query({ url: ['https://x.com/*', 'https://twitter.com/*'] });
+  if (tabs.length) {
+    const wins = Object.fromEntries((await chrome.windows.getAll()).map((w) => [w.id, w]));
+    const visible = (t) => wins[t.windowId] && wins[t.windowId].state !== 'minimized';
+    // 前台且窗口没最小化的最好（不会被 Chrome 限速），其次任意可见窗口里的，最后随便一个
+    pick = tabs.find((t) => t.active && visible(t)) || tabs.find(visible) || tabs[0];
+  } else {
+    const win = await chrome.windows.getLastFocused({ windowTypes: ['normal'] }).catch(() => null);
+    pick = win
+      ? await chrome.tabs.create({ windowId: win.id, url: 'about:blank', active: false })
+      : (await chrome.windows.create({ url: 'about:blank', focused: false, width: 1200, height: 900 })).tabs[0];
+    await navigate(pick.id, 'https://x.com/home');
+  }
+  await chrome.storage.local.set({ workTabId: pick.id });
+  await chrome.storage.session.set({ workTabSession: pick.id });
+  return await prepTab(pick);
+}
+
+async function prepTab(t) {
+  // 被内存节省丢弃的标签：重新加载；并确保不会再被自动丢弃
+  if (t.discarded) await chrome.tabs.reload(t.id);
+  if (t.autoDiscardable !== false) await chrome.tabs.update(t.id, { autoDiscardable: false });
+  return t.id;
 }
 
 // 工作窗口当前状态，随轮询上报，控制台据此提示「窗口最小化 / 标签被冻结」
@@ -140,7 +161,7 @@ async function envInfo(tabId) {
   try {
     const t = await chrome.tabs.get(tabId);
     const w = await chrome.windows.get(t.windowId);
-    return { windowState: w.state, tabFrozen: !!t.frozen, tabDiscarded: !!t.discarded };
+    return { windowState: w.state, tabActive: !!t.active, tabFrozen: !!t.frozen, tabDiscarded: !!t.discarded };
   } catch {
     return {};
   }
