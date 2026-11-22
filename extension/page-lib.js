@@ -20,7 +20,20 @@
   }
 
   const FATAL = new Set(['NOT_LOGGED_IN', 'ACCOUNT_LOCKED', 'RATE_LIMITED']);
-  const fail = (code, extra = '') => ({ ok: false, error: code + (extra ? ': ' + extra : ''), fatal: FATAL.has(code) });
+  // 找不到元素/没确认成功这类错误，自动附上页面现场（URL + 打开的弹窗文字），方便判断原因
+  const NEEDS_DIAG = /NOT_FOUND|TIMEOUT|DISABLED|NOT_CONFIRMED|INSERT_FAILED/;
+  const fail = (code, extra = '') => ({
+    ok: false,
+    error: code + (extra ? ': ' + extra : '') + (NEEDS_DIAG.test(code) ? ' [' + diag() + ']' : ''),
+    fatal: FATAL.has(code),
+  });
+
+  function diag() {
+    const dialogs = $$('[role="dialog"],[role="alertdialog"],[data-testid="sheetDialog"]')
+      .map((d) => txt(d).replace(/\s+/g, ' ').trim().slice(0, 80))
+      .filter(Boolean);
+    return `页面 ${location.pathname}${dialogs.length ? '；弹窗：' + dialogs.join(' | ') : '；无弹窗'}`;
+  }
 
   function problem() {
     const p = location.pathname;
@@ -201,7 +214,10 @@
     },
 
     async post(text) {
-      const ed = await waitFor(() => editor($('[role="dialog"]') || document) || problem(), 20000);
+      // 优先找弹窗里的发帖框（/compose/post），找不到再找页面上的（首页顶部输入框）。
+      // 不能只看第一个弹窗：新号常有欢迎/提示弹窗叠在上面
+      const find = () => $$('[role="dialog"]').map((d) => editor(d)).find(Boolean) || editor(document);
+      const ed = await waitFor(() => find() || problem(), 20000);
       const pr = problem();
       if (pr) return fail(pr);
       if (!ed) return fail('COMPOSER_NOT_FOUND');

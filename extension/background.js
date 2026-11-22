@@ -207,7 +207,14 @@ async function execTask(tabId, t, guard, ctx) {
   if (t.type === 'post') {
     await go('https://x.com/compose/post');
     // 点下发送后就不能撤回了，所以这之后不再检查停止
-    const r = await page(tabId, 'post', p.text);
+    let r = await page(tabId, 'post', p.text);
+    if (!r.ok && /^COMPOSER_NOT_FOUND/.test(r.error)) {
+      // 发帖弹窗没出来（还没输入任何内容，不会重复发）：换到首页用顶部输入框再试一次
+      const first = r.error;
+      await go('https://x.com/home');
+      r = await page(tabId, 'post', p.text);
+      if (!r.ok) r = { ...r, error: `${r.error}（首页重试也失败；第一次：${first}）` };
+    }
     return r.ok ? { ok: true, data: { url: r.url } } : r;
   }
 
