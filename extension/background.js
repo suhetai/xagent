@@ -110,18 +110,40 @@ async function api(c, path, body) {
 }
 
 // ---------- 专用工作窗口 ----------
+// 超时包装：页面被冻结/卡死时，扩展 API 的 promise 可能一直不返回，不能让整个 Agent 卡住
+function withTimeout(promise, ms, label) {
+  let to;
+  return Promise.race([promise, new Promise((_, rej) => (to = setTimeout(() => rej(new Error(label)), ms)))]).finally(() => clearTimeout(to));
+}
+
 async function workTab() {
   const { workTabId } = await chrome.storage.session.get('workTabId');
   if (workTabId) {
     try {
-      return (await chrome.tabs.get(workTabId)).id;
+      const t = await chrome.tabs.get(workTabId);
+      // 被内存节省丢弃的标签：重新加载；顺便确保不会再被自动丢弃
+      if (t.discarded) await chrome.tabs.reload(t.id);
+      if (t.autoDiscardable !== false) await chrome.tabs.update(t.id, { autoDiscardable: false });
+      return t.id;
     } catch {}
   }
   const w = await chrome.windows.create({ url: 'about:blank', focused: false, width: 1200, height: 900 });
   const id = w.tabs[0].id;
   await chrome.storage.session.set({ workTabId: id });
+  await chrome.tabs.update(id, { autoDiscardable: false });
   await navigate(id, 'https://x.com/home');
   return id;
+}
+
+// 工作窗口当前状态，随轮询上报，控制台据此提示「窗口最小化 / 标签被冻结」
+async function envInfo(tabId) {
+  try {
+    const t = await chrome.tabs.get(tabId);
+    const w = await chrome.windows.get(t.windowId);
+    return { windowState: w.state, tabFrozen: !!t.frozen, tabDiscarded: !!t.discarded };
+  } catch {
+    return {};
+  }
 }
 
 function waitLoad(tabId, timeout = 45000) {
@@ -148,6 +170,18 @@ async function navigate(tabId, url) {
 }
 
 async function page(tabId, name, ...args) {
+  try {
+    return await withTimeout(pageRaw(tabId, name, ...args), 120_000, 'PAGE_TIMEOUT');
+  } catch (e) {
+    if (e?.message === 'PAGE_TIMEOUT') {
+      const env = await envInfo(tabId);
+      return { ok: false, error: `PAGE_TIMEOUT: 页面 2 分钟无响应（窗口${env.windowState === 'minimized' ? '已最小化' : '状态 ' + env.windowState}${env.tabFrozen ? '，标签被冻结' : ''}）` };
+    }
+    return { ok: false, error: 'EXCEPTION: ' + (e?.message || e) };
+  }
+}
+
+async function pageRaw(tabId, name, ...args) {
   await chrome.scripting.executeScript({ target: { tabId }, files: ['page-lib.js'] });
   const [r] = await chrome.scripting.executeScript({
     target: { tabId },
@@ -276,6 +310,7 @@ async function cycle() {
         handle: who.handle,
         problem: who.problem,
         version: chrome.runtime.getManifest().version,
+        env: await envInfo(tabId),
       });
       await setStatus({ state: who.handle ? '在线' : '未登录 X', handle: who.handle, problem: who.problem, lastPoll: Date.now(), lastError: '' });
       if (res.reload) {
@@ -290,7 +325,7 @@ async function cycle() {
       current = { id: t.id, aborted: false };
       const guard = async () => {
         if (current.aborted) throw new Aborted();
-        const r = await api(c, '/api/agent/check', { taskId: t.id }).catch(() => null); // 网络抖动不算停止
+        const r = await api(c, '/api/agent/check', { taskId: t.id, agentId: id }).catch(() => null); // 网络抖动不算停止
         if (r?.abort) {
           current.aborted = true;
           throw new Aborted();
@@ -299,7 +334,12 @@ async function cycle() {
       const ctx = {};
       let out;
       try {
-        out = await execTask(tabId, t, guard, ctx);
+        // 整个任务最多 8 分钟，超时就放弃并继续轮询，避免 Agent 卡死显示离线
+        out = await withTimeout(execTask(tabId, t, guard, ctx), 8 * 60_000, 'TASK_TIMEOUT').catch((e) => {
+          if (e?.message !== 'TASK_TIMEOUT') throw e;
+          current.aborted = true;
+          return { ok: false, error: 'TASK_TIMEOUT: 任务 8 分钟没做完，已放弃', data: ctx.data };
+        });
       } catch (e) {
         out = e instanceof Aborted ? { ok: false, aborted: true, error: '已停止', data: ctx.data } : { ok: false, error: 'EXCEPTION: ' + (e?.message || e), data: ctx.data };
       }

@@ -2,7 +2,7 @@
 import { store } from './store.js';
 
 const MIN = 60_000;
-export const ONLINE_MS = 90_000; // 插件每 30 秒轮询一次，90 秒没消息视为离线
+export const ONLINE_MS = 150_000; // 插件每 30 秒轮询一次（执行任务时每一步也会报到），2.5 分钟没消息视为离线
 
 export const rand = (a, b) => a + Math.random() * (b - a);
 const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
@@ -277,6 +277,11 @@ export function stopAll(handle = null) {
 export function agentCheck(body) {
   const t = store.data.tasks.find((x) => x.id === body.taskId);
   const acct = t && store.data.accounts[t.account];
+  // 执行任务期间每一步都会来问，顺便算作报到，长任务期间不会显示离线
+  const now = Date.now();
+  if (acct) acct.lastSeen = now;
+  const g = body.agentId && store.data.agents[body.agentId];
+  if (g) g.lastSeen = now;
   return { abort: !t || t.status !== 'running' || !acct || !acct.enabled };
 }
 
@@ -393,13 +398,23 @@ export function agentPoll(body) {
   const agentId = String(body.agentId || 'unknown').slice(0, 64);
   const handle = norm(body.handle);
   const prev = d.agents[agentId] || {};
+  const env = body.env && typeof body.env === 'object' ? body.env : {};
   d.agents[agentId] = {
     agentId,
     handle: handle || null,
     problem: body.problem || '',
     version: body.version || '',
     lastSeen: now,
+    env: { windowState: String(env.windowState || ''), tabFrozen: !!env.tabFrozen, tabDiscarded: !!env.tabDiscarded },
+    offlineCount: prev.offlineCount || 0,
   };
+  // 记录掉线：两次报到间隔超过离线阈值，说明这段时间插件没在工作，连同窗口状态写进日志方便排查
+  if (prev.lastSeen && now - prev.lastSeen > ONLINE_MS) {
+    d.agents[agentId].offlineCount++;
+    const mins = Math.round((now - prev.lastSeen) / 60000);
+    const was = prev.env?.windowState ? `，掉线前窗口状态：${prev.env.windowState}${prev.env.tabFrozen ? '，标签被冻结' : ''}` : '';
+    log('warn', `插件 ${mins} 分钟没有报到，现在恢复${was}`, handle || null);
+  }
   // 控制台点了「重载插件」：下次轮询时让插件重载自己（用户已在 Mac 上 git pull）
   if (prev.reloadPending) {
     log('info', `插件重载（${body.version || '?'} → 磁盘上的新版本）`, handle || null);
