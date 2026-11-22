@@ -271,6 +271,12 @@ async function cycle() {
         version: chrome.runtime.getManifest().version,
       });
       await setStatus({ state: who.handle ? '在线' : '未登录 X', handle: who.handle, problem: who.problem, lastPoll: Date.now(), lastError: '' });
+      if (res.reload) {
+        // 控制台点了「重载插件」（Mac 上已 git pull）：重载后就用上磁盘上的新代码
+        await setStatus({ state: '正在重载（控制台请求）', current: '' });
+        chrome.runtime.reload();
+        return;
+      }
       if (!res.task) break;
       const t = res.task;
       await setStatus({ current: `${t.type} (${t.id})` });

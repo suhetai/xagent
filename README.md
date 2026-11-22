@@ -63,15 +63,16 @@ node server/index.js  127.0.0.1:7777  ◀── ssh -L 7777:127.0.0.1:7777 ─�
 
 执行中的任务会在**下一步之前**中止（每次打开页面、每次点击之前都会检查），最多再完成正在进行的那一下点击。发帖一旦点了发送就无法撤回；被停止的发帖标为失败，提示你去 X 上确认是否已发出。恢复：账号页点「启用」，插件弹窗重新勾选「启用 Agent」并保存。
 
-## Mac 自动更新插件（推荐）
+## 更新插件 / 新增账号
 
+**更新插件**：在 Mac 上 `git pull`，然后点控制台「账号」页的 **重载所有插件**，所有号的插件 30 秒内重载为新版本。
+（不点也行：插件发现自己的文件变了，空闲时会自己重载，大约 1 分钟。）Agent 列表里版本号标红 = 还没更新到最新。
+
+**新增账号免填 token**：在 Mac 上运行一次
 ```bash
-cd xagent && ./scripts/autoupdate-macos.sh install cc /ethan/devops/xagent
+./scripts/mac-token.sh cc /ethan/devops/xagent
 ```
-- launchd 每 5 分钟 `git pull`；插件发现文件变了，空闲时自己重载（三个 Profile 都会），不用再点刷新。
-- 同时从服务器取 token 写进 `extension/local-config.json`（不进 git）。**新号只需要：新建 Chrome Profile → 登录 X → 加载已解压的扩展程序选 `extension/` 目录**，不用填 token。
-- 控制台「账号」页的 Agent 列表会把没更新到最新版的插件标红。
-- `status` 看最近一次更新，`uninstall` 关掉。
+它通过 SSH 从服务器取 token，写到 `extension/local-config.json`（不进 git）。之后新号只要：新建 Chrome Profile → 登录 X → 加载已解压的扩展程序选 `extension/` 目录。
 
 ## 规则是怎么跑的
 

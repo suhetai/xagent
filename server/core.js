@@ -379,11 +379,20 @@ function prune() {
 }
 
 // ---------- 插件接口 ----------
+export function requestReload() {
+  const agents = Object.values(store.data.agents);
+  for (const g of agents) g.reloadPending = true;
+  log('info', `已请求 ${agents.length} 个插件重载，下次轮询（30 秒内）生效`);
+  store.save();
+  return { agents: agents.length };
+}
+
 export function agentPoll(body) {
   const d = store.data;
   const now = Date.now();
   const agentId = String(body.agentId || 'unknown').slice(0, 64);
   const handle = norm(body.handle);
+  const prev = d.agents[agentId] || {};
   d.agents[agentId] = {
     agentId,
     handle: handle || null,
@@ -391,6 +400,12 @@ export function agentPoll(body) {
     version: body.version || '',
     lastSeen: now,
   };
+  // 控制台点了「重载插件」：下次轮询时让插件重载自己（用户已在 Mac 上 git pull）
+  if (prev.reloadPending) {
+    log('info', `插件重载（${body.version || '?'} → 磁盘上的新版本）`, handle || null);
+    store.save();
+    return { task: null, reload: true };
+  }
   if (!handle) {
     store.save();
     return { task: null };

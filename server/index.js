@@ -212,6 +212,7 @@ route('GET', '/api/state', () => snapshot());
 route('POST', '/api/agent/poll', ({ body }) => core.agentPoll(body));
 route('POST', '/api/agent/result', ({ body }) => core.agentResult(body));
 route('POST', '/api/agent/check', ({ body }) => core.agentCheck(body));
+route('POST', '/api/agents/reload', () => core.requestReload());
 
 // 紧急停止：body.account 为空则停全部账号
 route('POST', '/api/stop', ({ body }) => core.stopAll(body.account ? core.norm(body.account) : null));

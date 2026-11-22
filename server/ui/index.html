@@ -59,7 +59,8 @@
   <section id="tab-accounts">
     <div class="warn">账号由插件自动接入：在某个 Chrome Profile 里登录 X 并装好插件、填上 token 后，会出现在这里。所有次数都是<b>每日上限</b>，到达后当天自动停止。</div>
     <div id="accounts"></div>
-    <h3>插件 Agent</h3>
+    <h3>插件 Agent <button class="btn ghost" data-act="agents-reload" style="font-size:12px;margin-left:8px">重载所有插件</button>
+      <span class="mut" style="font-weight:normal;font-size:12px">在 Mac 上 git pull 之后点这里，所有号的插件 30 秒内重载为新版本（不用逐个去 chrome://extensions 刷新）</span></h3>
     <div id="agents"></div>
   </section>
 
@@ -365,6 +366,8 @@ const ACTS = {
   'topic-del': (id) => confirm('删除这个话题？（已写好的帖子不受影响）') && act(() => api('DELETE', `/api/topics/${id}`)),
   'post-retry': (id) => act(() => api('POST', `/api/posts/${id}/retry`)),
   'post-del': (id) => confirm('删除这条帖子？') && act(() => api('DELETE', `/api/posts/${id}`)),
+  'agents-reload': () => confirm('确认已经在 Mac 上 git pull 了？所有插件会在下次轮询时重载（正在执行的任务会先做完）。') &&
+    act(async () => { const r = await api('POST', '/api/agents/reload'); alert(`已通知 ${r.agents} 个插件，30 秒内重载。版本号变了就说明更新成功。`); }),
   'task-cancel': (id) => act(() => api('POST', `/api/tasks/${id}/cancel`)),
   'stop-all': () => confirm('紧急停止：停用所有账号，取消全部排队任务，正在执行的任务会在下一步之前中止。确定？') &&
     act(async () => { const r = await api('POST', '/api/stop', {}); alert(`已停用 ${r.accounts} 个账号，取消 ${r.cancelled} 个任务。\n恢复：在「账号」页逐个点「启用」。`); }),

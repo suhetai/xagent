@@ -38,7 +38,7 @@
 - 服务跑在这台 Linux 上（tmux 会话 `xagent`，`./scripts/run-linux.sh status|start|restart|log`），用户 Mac 上的 Chrome 插件通过 SSH 本地端口转发连过来，所以 `node cli.js` 在这里直接可用。账号「离线」= 用户 Mac/Chrome/隧道没开。
 - 机器重启后 tmux 不会自动恢复（没有 sudo/crontab），连不上就先 `./scripts/run-linux.sh status`，必要时 start。
 - 服务地址 `http://127.0.0.1:7777`，token 在 `data/token`（不要输出或外传）。
-- 改了 server/ 代码要 `./scripts/run-linux.sh restart`。改了 extension/：push 后用户 Mac 上的 autoupdate（launchd 每 5 分钟 git pull）拉下来，插件检测到文件变化会自己重载，**不用让用户手动刷新**；改插件时把 manifest 版本号 +1，控制台据此标出没更新的 Agent。插件代码有语法错误会让插件整个挂掉且无法自动恢复，push 前务必 `node --check`。
+- 改了 server/ 代码要 `./scripts/run-linux.sh restart`。改了 extension/：manifest 版本号 +1，push 后告诉用户在 Mac 上 `git pull` 再点控制台「重载所有插件」（用户不要定时自动 pull）。插件也会在检测到文件变化后自己重载。插件有语法错误会整个挂掉且无法自动恢复，push 前务必 `node --check`。
 - 不要擅自调高每日上限、启用规则或改评论模板；这些涉及账号风险，由用户决定。
 - **每次改完代码或配置文档，验证后直接 commit 并 push 到 origin main，不用问用户**（用户在 Mac 上 git pull 拿插件）。`data/` 已被 gitignore，不会提交。
 - 测试：`node --check`；服务端逻辑用临时 `XAGENT_DATA` / `XAGENT_PORT` 起实例，curl 模拟 `/api/agent/poll`、`/api/agent/result`。停测试实例按端口找 pid 再 kill（不要 `pkill -f`，会匹配到自己的 shell）。
