@@ -40,4 +40,5 @@
 - 服务地址 `http://127.0.0.1:7777`，token 在 `data/token`（不要输出或外传）。
 - 改了 server/ 代码要 `./scripts/run-linux.sh restart`；改了 extension/ 要让用户在 Mac 上同步并在 chrome://extensions 点刷新。
 - 不要擅自调高每日上限、启用规则或改评论模板；这些涉及账号风险，由用户决定。
+- **每次改完代码或配置文档，验证后直接 commit 并 push 到 origin main，不用问用户**（用户在 Mac 上 git pull 拿插件）。`data/` 已被 gitignore，不会提交。
 - 测试：`node --check`；服务端逻辑用临时 `XAGENT_DATA` / `XAGENT_PORT` 起实例，curl 模拟 `/api/agent/poll`、`/api/agent/result`。停测试实例按端口找 pid 再 kill（不要 `pkill -f`，会匹配到自己的 shell）。
