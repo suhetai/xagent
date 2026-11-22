@@ -2,26 +2,42 @@
 
 本地多账号 X 定时发帖/互动工具。结构见 README.md：`server/`（控制服务 + Web 控制台）、`extension/`（Chrome 插件 Agent）、`cli.js`（命令行）。
 
-## 帮用户写帖子并加入队列
+## 写帖子 / 补货（用户说「补帖子」「按话题写一批」时）
 
-1. 先读 `STYLE.md`，严格按里面的风格写；风格没写清楚的地方先问用户。
-2. 先 `node cli.js status` 确认账号名、待发数量、今日已发数。
-3. 把写好的帖子**先给用户看**，用户确认后再加入队列：
-   - 单条：`node cli.js post add --account <handle> --text "..." --source claude [--at "YYYY-MM-DD HH:mm"]`
-   - 多条：写到临时文件，用单独一行 `---` 分隔，`node cli.js post add --account <handle> --file <file> --source claude`
-4. 不带 `--at` 的帖子按账号「定时发帖」间隔依次发出（需在控制台开启）。带 `--at` 的到点就发。
-5. 加完后 `node cli.js posts --status queued` 给用户看结果。
+帖子由 Claude 直接写（程序里没有调用模型）。用户在网页「发帖队列」里预览、修改、删除，所以**写完直接加入队列，不用逐条先问**；加完给用户一个简短汇总。
+
+1. 读 `STYLE.md`（格式：一句一行、行间空一行；六种风格；不编数字）。
+2. `node cli.js status` 看每个号的待发数、排到哪天、今天第几天、是否「不足，需要补」。
+3. `node cli.js topics` 看话题（id、风格、适用账号、已发次数）。优先用已发少的话题；话题指定了风格就按那个写，没指定就挑最合适的。
+4. `node cli.js posts --account <h> --full` 看这个号已排和最近发过的内容，避免重复。
+5. 写一个 JSON 文件（放 /tmp），每条 `{ "text": "...", "topicId": "tpX", "style": "ask" }`，style 取 `daily|ask|report|congrats|emo|goal`。
+   - 换行用 `\n\n`（一句一行、空一行）。
+   - 「玩X的第N天」写成 `玩X的第{day}天`，发送当天自动换成真实天数（账号需设置开始日期；没设就别写天数）。
+   - 不要编粉丝数/转化/收益数字，话题里给了才用。
+6. `node cli.js post add --account <h> --json /tmp/xxx.json --auto --source claude`
+   `--auto` = 服务端按该账号的随机间隔，排在已有帖子之后、落在活跃时段内。一批里任何 topicId 不存在会整批拒绝。
+7. 多个账号：**每个号写不同的内容**，同一话题在不同号上换说法，避免账号关联。
+8. 补完后 `node cli.js status` 给用户看每个号排到什么时候。
+
+数量参考：每号的待发数补到「待发提醒」阈值的 2~3 倍；间隔 150~300 分钟时一天约 4~5 条。
 
 ## 写帖子的硬性要求
 
-- 普通账号 280 字符上限，中文/emoji 按 2 算（约 140 个汉字）；用户是蓝 V 可以更长，但一般短帖互动更好。
-- 同一批帖子之间不要重复或只改几个字（X 会拒绝重复内容，也容易被判为垃圾信息）。
-- 不写虚假信息、不冒充他人、不@陌生人刷存在感。
+- 普通账号 280 字符上限，中文/emoji 按 2 算（约 140 个汉字）。
+- 同一批、同一号最近的帖子之间不要重复或只改几个字。
+- 不写虚假信息、不冒充他人、不@陌生人。
 
-## 其他
+## 其他操作
 
-- 部署：服务跑在这台 Linux 上（tmux 会话 `xagent`，`./scripts/run-linux.sh status|start|restart|log`），用户 Mac 上的 Chrome 插件通过 SSH 本地端口转发连过来。所以 `node cli.js` 在这里直接可用。账号显示「离线」= 用户 Mac/Chrome/隧道没开，不是服务问题。
-- 服务地址 `http://127.0.0.1:7777`，token 在 `data/token`（不要输出或外传）。连不上就先 `./scripts/run-linux.sh status`。
-- 改了 server/ 代码后要 `./scripts/run-linux.sh restart` 才生效；改了 extension/ 要让用户在 Mac 上同步文件并在 chrome://extensions 点刷新。
+- 改时间：`node cli.js post edit <id> --at "YYYY-MM-DD HH:mm"`；删除：`post rm <id>`；重排：`reschedule --account <h>`。
+- 话题：`topic add --text "..." [--style ask] [--account h]`、`topic rm <id>`、`topic off|on <id>`。
+- 紧急停止：`node cli.js stop [--account h]`。
+
+## 部署与开发
+
+- 服务跑在这台 Linux 上（tmux 会话 `xagent`，`./scripts/run-linux.sh status|start|restart|log`），用户 Mac 上的 Chrome 插件通过 SSH 本地端口转发连过来，所以 `node cli.js` 在这里直接可用。账号「离线」= 用户 Mac/Chrome/隧道没开。
+- 机器重启后 tmux 不会自动恢复（没有 sudo/crontab），连不上就先 `./scripts/run-linux.sh status`，必要时 start。
+- 服务地址 `http://127.0.0.1:7777`，token 在 `data/token`（不要输出或外传）。
+- 改了 server/ 代码要 `./scripts/run-linux.sh restart`；改了 extension/ 要让用户在 Mac 上同步并在 chrome://extensions 点刷新。
 - 不要擅自调高每日上限、启用规则或改评论模板；这些涉及账号风险，由用户决定。
-- 改代码后：`node --check` 检查语法；服务端逻辑可以用临时 `XAGENT_DATA` / `XAGENT_PORT` 启一个实例，用 curl 模拟插件 `/api/agent/poll`、`/api/agent/result` 测试。
+- 测试：`node --check`；服务端逻辑用临时 `XAGENT_DATA` / `XAGENT_PORT` 起实例，curl 模拟 `/api/agent/poll`、`/api/agent/result`。停测试实例按端口找 pid 再 kill（不要 `pkill -f`，会匹配到自己的 shell）。

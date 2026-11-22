@@ -11,6 +11,7 @@
   .row { display: flex; gap: 8px; margin-top: 10px; align-items: center; }
   button { padding: 5px 12px; border: 1px solid #1d9bf0; background: #1d9bf0; color: #fff; border-radius: 4px; cursor: pointer; }
   button.ghost { background: #fff; color: #1d9bf0; }
+  button.stop { background: #fff; color: #e0245e; border-color: #e0245e; margin-left: auto; }
   #status { margin-top: 12px; padding: 8px; background: #f5f7f9; border-radius: 6px; white-space: pre-wrap; word-break: break-all; }
 </style>
 </head>
@@ -24,6 +25,7 @@
   <div class="row">
     <button id="save">保存</button>
     <button id="poll" class="ghost">立即轮询</button>
+    <button id="stop" class="stop">停止</button>
   </div>
   <div id="status">加载中…</div>
   <script src="options.js"></script>

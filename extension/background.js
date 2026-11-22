@@ -2,9 +2,12 @@
 const DEFAULTS = { serverUrl: 'http://127.0.0.1:7777', token: '', enabled: true };
 const HANDLE_TTL = 10 * 60_000;
 let busy = false;
+let current = null; // 正在执行的任务 { id, aborted }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const rand = (a, b) => a + Math.random() * (b - a);
+
+class Aborted extends Error {}
 
 function setup() {
   chrome.alarms.create('poll', { periodInMinutes: 0.5, delayInMinutes: 0.1 });
@@ -16,6 +19,10 @@ chrome.runtime.onMessage.addListener((m, _s, reply) => {
   if (m?.type === 'pollNow') {
     chrome.storage.session.remove('handleCache').then(() => cycle()).then(() => reply({ ok: true }));
     return true;
+  }
+  if (m?.type === 'abortNow') {
+    if (current) current.aborted = true;
+    reply({ ok: true, hadTask: !!current });
   }
 });
 
@@ -113,30 +120,51 @@ async function currentHandle(tabId) {
 }
 
 // ---------- 任务执行 ----------
-async function execTask(tabId, t) {
+// guard()：每一步之前调用，任务被停止就抛 Aborted；wait()：可被本地停止打断的等待
+async function execTask(tabId, t, guard, ctx) {
   const p = t.payload;
+  const wait = async (ms) => {
+    const end = Date.now() + ms;
+    while (Date.now() < end) {
+      if (current?.aborted) throw new Aborted();
+      await sleep(Math.min(1000, end - Date.now()));
+    }
+    await guard();
+  };
+  const go = async (url) => {
+    await guard();
+    await navigate(tabId, url);
+    await guard();
+  };
 
   if (t.type === 'search') {
-    await navigate(tabId, `https://x.com/search?q=${encodeURIComponent(p.query)}&src=typed_query${p.mode === 'top' ? '' : '&f=live'}`);
+    await go(`https://x.com/search?q=${encodeURIComponent(p.query)}&src=typed_query${p.mode === 'top' ? '' : '&f=live'}`);
     const r = await page(tabId, 'collectTweets', p.limit || 20, 8);
     return r.ok ? { ok: true, data: { tweets: r.tweets } } : r;
   }
 
+  if (t.type === 'followers') {
+    await go(`https://x.com/${encodeURIComponent(p.handle)}/followers`);
+    const r = await page(tabId, 'collectFollowers', p.limit || 20, 6);
+    return r.ok ? { ok: true, data: { users: r.users } } : r;
+  }
+
   if (t.type === 'post') {
-    await navigate(tabId, 'https://x.com/compose/post');
+    await go('https://x.com/compose/post');
+    // 点下发送后就不能撤回了，所以这之后不再检查停止
     const r = await page(tabId, 'post', p.text);
     return r.ok ? { ok: true, data: { url: r.url } } : r;
   }
 
   if (t.type === 'engage') {
-    const data = { liked: false, alreadyLiked: false, replied: false, followed: false, alreadyFollowing: false };
+    const data = (ctx.data = { liked: false, alreadyLiked: false, replied: false, followed: false, alreadyFollowing: false });
     const errors = [];
     const step = (name, r) => {
       if (!r.ok) errors.push(`${name}: ${r.error}`);
       return r;
     };
     if (p.doLike || p.replyText) {
-      await navigate(tabId, p.url);
+      await go(p.url);
       if (p.doLike) {
         const r = step('点赞', await page(tabId, 'like', p.tweetId));
         if (r.fatal) return { ok: false, fatal: true, error: r.error, data };
@@ -144,15 +172,15 @@ async function execTask(tabId, t) {
         data.alreadyLiked = !!r.alreadyLiked;
       }
       if (p.replyText) {
-        await sleep(rand(3000, 8000));
+        await wait(rand(3000, 8000));
         const r = step('评论', await page(tabId, 'reply', p.tweetId, p.replyText));
         if (r.fatal) return { ok: false, fatal: true, error: r.error, data };
         data.replied = !!r.replied;
       }
     }
     if (p.doFollow) {
-      await sleep(rand(3000, 10000));
-      await navigate(tabId, `https://x.com/${encodeURIComponent(p.handle)}`);
+      await wait(rand(3000, 10000));
+      await go(`https://x.com/${encodeURIComponent(p.handle)}`);
       const r = step('关注', await page(tabId, 'follow', p.handle));
       if (r.fatal) return { ok: false, fatal: true, error: r.error, data };
       data.followed = !!r.followed;
@@ -171,11 +199,13 @@ async function cycle() {
   // 执行任务期间定期调用扩展 API，防止 service worker 被回收
   const keep = setInterval(() => chrome.runtime.getPlatformInfo(), 20000);
   try {
-    const c = await cfg();
-    if (!c.enabled) return void (await setStatus({ state: '已暂停' }));
+    let c = await cfg();
+    if (!c.enabled) return void (await setStatus({ state: '已暂停', current: '' }));
     if (!c.token) return void (await setStatus({ state: '未配置 token' }));
     const id = await agentId();
     for (let i = 0; i < 20; i++) {
+      c = await cfg();
+      if (!c.enabled) break;
       const tabId = await workTab();
       const who = await currentHandle(tabId);
       const res = await api(c, '/api/agent/poll', {
@@ -188,14 +218,27 @@ async function cycle() {
       if (!res.task) break;
       const t = res.task;
       await setStatus({ current: `${t.type} (${t.id})` });
+      current = { id: t.id, aborted: false };
+      const guard = async () => {
+        if (current.aborted) throw new Aborted();
+        const r = await api(c, '/api/agent/check', { taskId: t.id }).catch(() => null); // 网络抖动不算停止
+        if (r?.abort) {
+          current.aborted = true;
+          throw new Aborted();
+        }
+      };
+      const ctx = {};
       let out;
       try {
-        out = await execTask(tabId, t);
+        out = await execTask(tabId, t, guard, ctx);
       } catch (e) {
-        out = { ok: false, error: 'EXCEPTION: ' + (e?.message || e) };
+        out = e instanceof Aborted ? { ok: false, aborted: true, error: '已停止', data: ctx.data } : { ok: false, error: 'EXCEPTION: ' + (e?.message || e), data: ctx.data };
       }
+      const aborted = current.aborted;
+      current = null;
       await api(c, '/api/agent/result', { agentId: id, taskId: t.id, ...out });
-      await setStatus({ current: '', lastTask: `${new Date().toLocaleTimeString()} ${t.type} ${out.ok ? '成功' : '失败 ' + (out.error || '')}` });
+      await setStatus({ current: '', lastTask: `${new Date().toLocaleTimeString()} ${t.type} ${out.aborted ? '已停止' : out.ok ? '成功' : '失败 ' + (out.error || '')}` });
+      if (aborted) break;
       if (out.fatal) {
         await chrome.storage.session.remove('handleCache');
         break;
@@ -205,6 +248,7 @@ async function cycle() {
     await setStatus({ state: '错误', lastError: String(e?.message || e) });
   } finally {
     clearInterval(keep);
+    current = null;
     busy = false;
   }
 }

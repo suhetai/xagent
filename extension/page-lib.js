@@ -109,6 +109,34 @@
       return { ok: true, tweets: [...found.values()].slice(0, limit) };
     },
 
+    // 粉丝列表里带「关注/回关」按钮（-follow）的就是还没关注回去的；-unfollow / -cancel 是已关注 / 已申请
+    async collectFollowers(limit = 20, maxScrolls = 6) {
+      const first = await waitFor(() => $('[data-testid="UserCell"]') || $('[data-testid="emptyState"]') || problem(), 25000);
+      const pr = problem();
+      if (pr) return fail(pr);
+      if (!first) return fail('FOLLOWERS_TIMEOUT');
+      const found = new Map();
+      const grab = () => {
+        for (const cell of $$('[data-testid="UserCell"]')) {
+          const btn = $('[data-testid$="-follow"]', cell);
+          if (!btn) continue;
+          let h = ((btn.getAttribute('aria-label') || '').match(/@([A-Za-z0-9_]{1,15})/) || [])[1];
+          if (!h) {
+            const href = $$('a[href^="/"]', cell).map((x) => x.getAttribute('href')).find((x) => /^\/[A-Za-z0-9_]{1,15}$/.test(x));
+            h = href && href.slice(1);
+          }
+          if (h && !found.has(h.toLowerCase())) found.set(h.toLowerCase(), { handle: h });
+        }
+      };
+      for (let i = 0; i <= maxScrolls; i++) {
+        grab();
+        if (found.size >= limit || $('[data-testid="emptyState"]')) break;
+        window.scrollBy({ top: innerHeight * rand(0.7, 1.3), behavior: 'smooth' });
+        await sleep(rand(1500, 3000));
+      }
+      return { ok: true, users: [...found.values()].slice(0, limit) };
+    },
+
     async like(tweetId) {
       const art = await waitFor(() => articleFor(tweetId) || problem(), 20000);
       const pr = problem();

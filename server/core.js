@@ -31,10 +31,47 @@ export function newAccount(handle) {
     activeHours: [9, 23], // 本地时间 [开始, 结束)，开始=结束 表示全天
     limits: { follow: 20, like: 40, reply: 10, post: 6 }, // 每日上限
     postPlan: { enabled: false, minGapMin: 180, maxGapMin: 300, nextAt: 0 },
+    autoPost: defaultAutoPost(),
   };
 }
 
+// 自动排期：Claude 批量写好的帖子加入时带 auto，服务端按这里的间隔给每条排一个随机发送时间
+export function defaultAutoPost() {
+  return {
+    minGapMin: 150, // 两条帖子之间的随机间隔（分钟）
+    maxGapMin: 300,
+    startDate: '', // 开始玩 X 的日期 YYYY-MM-DD；帖子里的 {day} 在发送时替换成「第几天」
+    lowWater: 5, // 待发帖子少于这个数，控制台提示让 Claude 补
+  };
+}
+
+// 发送当天是玩 X 的第几天（开始日期当天算第 1 天）
+export function dayNumber(a, ts = Date.now()) {
+  const sd = a.autoPost?.startDate;
+  if (!sd || !/^\d{4}-\d{2}-\d{2}$/.test(sd)) return null;
+  const start = new Date(sd + 'T00:00:00').getTime();
+  const d = new Date(ts);
+  d.setHours(0, 0, 0, 0);
+  return Math.round((d.getTime() - start) / (24 * 60 * MIN)) + 1;
+}
+
+export function renderText(a, text, ts) {
+  const n = dayNumber(a, ts);
+  return n === null ? text : text.replace(/\{day\}/g, String(n));
+}
+
+// 老数据补字段
+export function upgradeAccounts() {
+  const keep = Object.keys(defaultAutoPost());
+  for (const a of Object.values(store.data.accounts)) {
+    const merged = { ...defaultAutoPost(), ...(a.autoPost || {}) };
+    a.autoPost = Object.fromEntries(keep.map((k) => [k, merged[k]]));
+  }
+  store.data.topics ||= [];
+}
+
 export const RULE_DEFAULTS = {
+  type: 'search', // search = 搜标签互动；followback = 回关粉丝
   name: '互关',
   account: '',
   enabled: false,
@@ -80,6 +117,51 @@ export function todayCounts(handle) {
 
 export const isOnline = (a) => Date.now() - (a.lastSeen || 0) < ONLINE_MS;
 export const isPaused = (a) => (a.pausedUntil || 0) > Date.now();
+// 把时间推到账号活跃时段内；被推迟的话加一点随机抖动，避免总在整点
+export function fitActive(a, t) {
+  const [s, e] = a.activeHours || [0, 0];
+  if (s === e) return t;
+  const ok = (ts) => {
+    const h = new Date(ts).getHours();
+    return s < e ? h >= s && h < e : h >= s || h < e;
+  };
+  if (ok(t)) return t;
+  for (let i = 0; i < 48; i++) {
+    const d = new Date(t);
+    d.setMinutes(0, 0, 0);
+    d.setHours(d.getHours() + 1);
+    t = d.getTime();
+    if (ok(t)) return t + rand(3, 50) * MIN;
+  }
+  return t;
+}
+
+// 该账号下一条自动帖子的发送时间：排在已排好的帖子之后，随机间隔，落在活跃时段
+export function nextSlot(a, excludeId = null) {
+  const now = Date.now();
+  const ap = a.autoPost || defaultAutoPost();
+  const mine = store.data.posts.filter((p) => p.account === a.handle && p.id !== excludeId);
+  const lastScheduled = Math.max(0, ...mine.filter((p) => ['queued', 'sending'].includes(p.status) && p.scheduleAt).map((p) => p.scheduleAt));
+  const lastPosted = Math.max(0, ...mine.filter((p) => p.status === 'done').map((p) => p.postedAt || 0));
+  const gap = () => rand(ap.minGapMin, Math.max(ap.minGapMin, ap.maxGapMin)) * MIN;
+  let t;
+  if (lastScheduled > now) t = lastScheduled + gap();
+  else if (lastPosted && lastPosted + ap.minGapMin * MIN > now) t = lastPosted + gap();
+  else t = now + rand(10, 40) * MIN;
+  t = fitActive(a, t);
+  // 和其他账号的帖子错开至少 SPREAD_MIN 分钟，避免几个号总在同一时刻发帖被关联
+  const others = store.data.posts
+    .filter((p) => p.account !== a.handle && ['queued', 'sending'].includes(p.status) && p.scheduleAt)
+    .map((p) => p.scheduleAt);
+  for (let i = 0; i < 20; i++) {
+    const hit = others.find((o) => Math.abs(o - t) < SPREAD_MIN * MIN);
+    if (!hit) break;
+    t = fitActive(a, hit + rand(SPREAD_MIN, SPREAD_MIN + 10) * MIN);
+  }
+  return Math.round(t);
+}
+const SPREAD_MIN = 15;
+
 export function inActiveHours(a) {
   const [s, e] = a.activeHours || [0, 0];
   if (s === e) return true;
@@ -106,6 +188,7 @@ function addTask(account, type, payload, notBefore, extra = {}) {
 }
 
 function closeTask(t, status, error = '') {
+  const wasRunning = t.status === 'running';
   t.status = status;
   t.error = error;
   t.doneAt = Date.now();
@@ -113,8 +196,11 @@ function closeTask(t, status, error = '') {
     const p = store.data.posts.find((x) => x.id === t.postId);
     if (p && p.status === 'sending') {
       // 没被执行就过期/取消的帖子放回队列；执行中超时的可能已经发出，标记失败让人工确认
-      if (status === 'expired' || status === 'cancelled') p.status = 'queued';
-      else {
+      if (!wasRunning && (status === 'expired' || status === 'cancelled')) p.status = 'queued';
+      else if (wasRunning && status === 'cancelled') {
+        p.status = 'failed';
+        p.error = '执行中被停止，可能已经发出，请到 X 上确认后再决定是否重试';
+      } else {
         p.status = 'failed';
         p.error = error;
       }
@@ -122,12 +208,38 @@ function closeTask(t, status, error = '') {
   }
 }
 
-export function cancelTask(id) {
+// 取消排队任务；执行中的任务直接在服务端关闭，插件在下一个检查点（每一步之间）发现后中止
+export function cancelTask(id, reason = '手动取消') {
   const t = store.data.tasks.find((x) => x.id === id);
-  if (!t || t.status !== 'queued') return false;
-  closeTask(t, 'cancelled', '手动取消');
+  if (!t || !ACTIVE.has(t.status)) return false;
+  closeTask(t, 'cancelled', t.status === 'running' ? `${reason}（执行中停止）` : reason);
   store.save();
   return true;
+}
+
+export function cancelTasksWhere(pred, reason) {
+  let n = 0;
+  for (const t of store.data.tasks) if (ACTIVE.has(t.status) && pred(t) && cancelTask(t.id, reason)) n++;
+  return n;
+}
+
+// 紧急停止：停用账号（不传 handle 则全部账号）+ 取消所有排队/执行中任务
+export function stopAll(handle = null) {
+  const d = store.data;
+  const accts = handle ? [d.accounts[handle]].filter(Boolean) : Object.values(d.accounts);
+  for (const a of accts) a.enabled = false;
+  const set = new Set(accts.map((a) => a.handle));
+  const n = cancelTasksWhere((t) => set.has(t.account), '紧急停止');
+  log('warn', `紧急停止：停用 ${accts.length} 个账号，取消 ${n} 个任务`, handle);
+  store.save();
+  return { accounts: accts.length, cancelled: n };
+}
+
+// 插件在每一步之间调用：任务已不在执行中（被停止/超时/账号停用）就中止
+export function agentCheck(body) {
+  const t = store.data.tasks.find((x) => x.id === body.taskId);
+  const acct = t && store.data.accounts[t.account];
+  return { abort: !t || t.status !== 'running' || !acct || !acct.enabled };
 }
 
 // ---------- 周期调度 ----------
@@ -148,6 +260,13 @@ export function tick() {
     if (!acct || !canRun(acct)) continue;
     if (rule.nextRunAt > now) continue;
     if (d.tasks.some((t) => t.ruleId === rule.id && ACTIVE.has(t.status))) continue;
+    // 同一账号同一时间只跑一个互动轮次：别的规则这一轮还没跑完就往后推，避免关注频率叠加
+    const busy = d.tasks.some((t) => t.account === acct.handle && t.ruleId && t.ruleId !== rule.id && ACTIVE.has(t.status));
+    if (busy) {
+      rule.nextRunAt = now + rand(5, 12) * MIN;
+      rule.lastResult = '等待同账号其他规则这一轮结束';
+      continue;
+    }
     const c = todayCounts(acct.handle);
     const followFull = !rule.follow || c.follow >= acct.limits.follow;
     const likeFull = !rule.like || c.like >= acct.limits.like;
@@ -157,10 +276,26 @@ export function tick() {
       rule.lastResult = '今日上限已满，跳过';
       continue;
     }
-    addTask(acct.handle, 'search', { query: rule.query, mode: rule.searchMode, limit: Math.max(20, rule.followsPerRun * 5) }, now, { ruleId: rule.id });
+    if (rule.type === 'followback') {
+      addTask(acct.handle, 'followers', { handle: acct.displayHandle || acct.handle, limit: Math.max(20, rule.followsPerRun * 4) }, now, { ruleId: rule.id });
+      log('info', `规则「${rule.name}」开始一轮：查看粉丝列表找未回关的`, acct.handle);
+    } else {
+      addTask(acct.handle, 'search', { query: rule.query, mode: rule.searchMode, limit: Math.max(20, rule.followsPerRun * 5) }, now, { ruleId: rule.id });
+      log('info', `规则「${rule.name}」开始一轮：搜索 ${rule.query}`, acct.handle);
+    }
     rule.lastRunAt = now;
     rule.nextRunAt = now + rand(rule.everyMinMin, Math.max(rule.everyMinMin, rule.everyMaxMin)) * MIN;
-    log('info', `规则「${rule.name}」开始一轮：搜索 ${rule.query}`, acct.handle);
+  }
+
+  // 自动帖子错过了时间（电脑没开/隧道断了）：顺延到下一个随机时间，不在上线后集中补发
+  const overdue = d.posts
+    .filter((p) => p.autoSchedule && p.status === 'queued' && p.scheduleAt && p.scheduleAt < now - 30 * MIN)
+    .sort((a, b) => a.scheduleAt - b.scheduleAt);
+  for (const p of overdue) {
+    const a = d.accounts[p.account];
+    if (!a) continue;
+    p.scheduleAt = nextSlot(a, p.id);
+    log('info', `自动帖子错过发送时间，顺延到 ${new Date(p.scheduleAt).toLocaleString('zh-CN', { hour12: false })}`, p.account);
   }
 
   // 发帖队列 → 发帖任务
@@ -180,7 +315,8 @@ export function tick() {
     }
     if (p) {
       p.status = 'sending';
-      addTask(acct.handle, 'post', { text: p.text, postId: p.id }, now, { postId: p.id });
+      p.sentText = renderText(acct, p.text, now); // {day} 等占位符在发送时才替换
+      addTask(acct.handle, 'post', { text: p.sentText, postId: p.id }, now, { postId: p.id });
     }
   }
 
@@ -235,7 +371,7 @@ function nextTaskFor(handle) {
   if (d.tasks.some((t) => t.account === handle && t.status === 'running')) return null;
   const cands = d.tasks
     .filter((t) => t.account === handle && t.status === 'queued' && t.notBefore <= now)
-    .sort((a, b) => a.notBefore - b.notBefore);
+    .sort((a, b) => (b.priority || 0) - (a.priority || 0) || a.notBefore - b.notBefore); // 回关优先
   for (const t of cands) {
     if (t.type === 'engage') {
       // 分发前再核对一次上限，防止排队期间已经用满
@@ -263,12 +399,19 @@ export function agentResult(body) {
   const d = store.data;
   const now = Date.now();
   const t = d.tasks.find((x) => x.id === body.taskId);
-  if (!t || t.status !== 'running') return { ok: false, error: 'task not running' };
+  if (!t) return { ok: false, error: 'task not found' };
   const handle = t.account;
   const acct = d.accounts[handle];
   const data = body.data || {};
+  if (t.status !== 'running') {
+    // 已被停止/超时的任务迟到的回报：只记录实际做过的动作，避免以后重复关注/点赞
+    if (t.type === 'engage') recordEngage(handle, t, data, true, '');
+    t.result = data;
+    store.save();
+    return { ok: true, late: true };
+  }
   t.result = data;
-  closeTask(t, body.ok ? 'done' : 'failed', String(body.error || '').slice(0, 500));
+  closeTask(t, body.ok ? 'done' : body.aborted ? 'cancelled' : 'failed', String(body.error || '').slice(0, 500));
 
   if (t.type === 'search') {
     const rule = d.rules.find((r) => r.id === t.ruleId);
@@ -277,18 +420,15 @@ export function agentResult(body) {
     t.result = { count: (data.tweets || []).length }; // 不存整份搜索结果
   }
 
-  if (t.type === 'engage') {
-    const h = hist(handle);
-    const p = t.payload;
-    const who = norm(p.handle);
-    if (data.followed) h.followed[who] = now;
-    if (data.followed || data.alreadyFollowing) h.seen[who] = now;
-    if (data.liked) h.liked[p.tweetId] = now;
-    if (data.alreadyLiked) h.liked[p.tweetId] ||= 0; // 记为处理过，但不计入今日次数
-    if (data.replied) h.replied[p.tweetId] = now;
-    const did = [data.followed && '关注', data.alreadyFollowing && '(已关注)', data.liked && '点赞', data.replied && '评论'].filter(Boolean).join('+');
-    log(body.ok ? 'info' : 'warn', `@${p.handle}：${did || '无动作'}${t.error ? '，错误：' + t.error : ''}`, handle);
+  if (t.type === 'followers') {
+    const rule = d.rules.find((r) => r.id === t.ruleId);
+    const users = Array.isArray(data.users) ? data.users : [];
+    if (body.ok && rule) scheduleFollowBack(rule, handle, users);
+    else if (rule) rule.lastResult = '读取粉丝列表失败：' + t.error;
+    t.result = { count: users.length };
   }
+
+  if (t.type === 'engage') recordEngage(handle, t, data, body.ok, t.error);
 
   if (t.type === 'post') {
     const p = d.posts.find((x) => x.id === t.postId);
@@ -296,6 +436,11 @@ export function agentResult(body) {
       if (body.ok) {
         p.status = 'done';
         p.postedAt = now;
+        const topic = p.topicId && d.topics.find((x) => x.id === p.topicId);
+        if (topic) {
+          topic.usedCount = (topic.usedCount || 0) + 1;
+          topic.lastUsedAt = now;
+        }
         p.url = data.url || null;
         p.error = '';
         log('info', `发帖成功：${p.text.slice(0, 40)}`, handle);
@@ -314,6 +459,45 @@ export function agentResult(body) {
   }
   store.save();
   return { ok: true };
+}
+
+function recordEngage(handle, t, data, ok, error) {
+  const now = Date.now();
+  const h = hist(handle);
+  const p = t.payload;
+  const who = norm(p.handle);
+  if (data.followed) h.followed[who] = now;
+  if (data.followed || data.alreadyFollowing) h.seen[who] = now;
+  if (data.liked) h.liked[p.tweetId] = now;
+  if (data.alreadyLiked) h.liked[p.tweetId] ||= 0; // 记为处理过，但不计入今日次数
+  if (data.replied) h.replied[p.tweetId] = now;
+  const did = [data.followed && '关注', data.alreadyFollowing && '(已关注)', data.liked && '点赞', data.replied && '评论'].filter(Boolean).join('+');
+  log(ok ? 'info' : 'warn', `@${p.handle}：${did || '无动作'}${error ? '，' + error : ''}`, handle);
+}
+
+// 回关：粉丝列表里还没关注回去的人，逐个关注（只关注，不点赞不评论），任务带优先级
+function scheduleFollowBack(rule, handle, users) {
+  const d = store.data;
+  const h = hist(handle);
+  const pending = new Set(
+    d.tasks.filter((x) => x.account === handle && x.type === 'engage' && ACTIVE.has(x.status)).map((x) => norm(x.payload.handle)),
+  );
+  const acct = d.accounts[handle];
+  const left = Math.max(0, acct.limits.follow - todayCounts(handle).follow);
+  const picked = [];
+  for (const u of users) {
+    const who = norm(u.handle);
+    if (!who || who === handle || pending.has(who) || h.seen[who] || picked.some((x) => norm(x.handle) === who)) continue;
+    picked.push(u);
+    if (picked.length >= Math.min(rule.followsPerRun, left)) break;
+  }
+  let at = Date.now();
+  picked.forEach((u, i) => {
+    if (i > 0) at += rand(rule.gapMinSec, Math.max(rule.gapMinSec, rule.gapMaxSec)) * 1000;
+    addTask(handle, 'engage', { handle: String(u.handle), tweetId: null, url: null, text: '', doFollow: true, doLike: false, replyText: null }, at, { ruleId: rule.id, priority: 1 });
+  });
+  rule.lastResult = `${new Date().toLocaleTimeString('zh-CN', { hour12: false })} 未回关 ${users.length} 人，本轮回关 ${picked.length} 人${left === 0 ? '（今日关注已满）' : ''}`;
+  log('info', `规则「${rule.name}」${rule.lastResult}`, handle);
 }
 
 function scheduleEngage(rule, handle, tweets) {

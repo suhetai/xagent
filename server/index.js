@@ -7,6 +7,7 @@ import { store } from './store.js';
 import * as core from './core.js';
 
 store.load();
+core.upgradeAccounts();
 const PORT = Number(process.env.XAGENT_PORT) || 7777;
 const HOST = process.env.XAGENT_HOST || '127.0.0.1';
 const ALLOWED_HOSTS = new Set(['127.0.0.1', 'localhost', ...(process.env.XAGENT_ALLOWED_HOSTS || '').split(',').filter(Boolean)]);
@@ -33,6 +34,8 @@ const str = (v, def, max = 500) => (typeof v === 'string' ? v.slice(0, max) : de
 function cleanRule(i, base) {
   const r = { ...base };
   r.name = str(i.name, r.name, 60).trim() || '未命名';
+  if (i.type === 'search' || i.type === 'followback') r.type = i.type;
+  r.type ||= 'search';
   if (i.account !== undefined) r.account = core.norm(i.account);
   r.enabled = bool(i.enabled, r.enabled);
   r.query = str(i.query, r.query, 200).trim();
@@ -47,7 +50,11 @@ function cleanRule(i, base) {
   if (Array.isArray(i.replyTemplates)) r.replyTemplates = i.replyTemplates.map((s) => str(s, '', 1000).trim()).filter(Boolean).slice(0, 200);
   r.gapMinSec = num(i.gapMinSec, r.gapMinSec, 10, 24 * 3600);
   r.gapMaxSec = num(i.gapMaxSec, r.gapMaxSec, r.gapMinSec, 24 * 3600);
-  if (!r.query) bad('搜索词不能为空');
+  if (r.type === 'followback') {
+    r.like = false; // 回关只关注
+    r.reply = false;
+    r.follow = true;
+  } else if (!r.query) bad('搜索词不能为空');
   if (!r.account) bad('请选择账号');
   if (!store.data.accounts[r.account]) bad(`账号 ${r.account} 不存在（先让插件接入）`);
   return r;
@@ -67,31 +74,76 @@ function patchAccount(a, i) {
     p.maxGapMin = num(i.postPlan.maxGapMin, p.maxGapMin, p.minGapMin, 7 * 24 * 60);
     if (p.enabled && !wasOn) p.nextAt = 0;
   }
+  if (i.autoPost && typeof i.autoPost === 'object') {
+    const ap = a.autoPost;
+    ap.minGapMin = num(i.autoPost.minGapMin, ap.minGapMin, 10, 7 * 24 * 60);
+    ap.maxGapMin = num(i.autoPost.maxGapMin, ap.maxGapMin, ap.minGapMin, 7 * 24 * 60);
+    ap.lowWater = Math.round(num(i.autoPost.lowWater, ap.lowWater, 0, 500));
+    if (typeof i.autoPost.startDate === 'string') {
+      const sd = i.autoPost.startDate.trim();
+      if (sd && !/^\d{4}-\d{2}-\d{2}$/.test(sd)) bad('开始日期格式应为 YYYY-MM-DD');
+      ap.startDate = sd;
+    }
+  }
+}
+
+// 把账号所有「自动排期」的待发帖子按当前间隔设置重新排一遍
+function reschedule(a) {
+  const list = store.data.posts.filter((p) => p.account === a.handle && p.autoSchedule && p.status === 'queued').sort((x, y) => (x.scheduleAt || 0) - (y.scheduleAt || 0));
+  for (const p of list) p.scheduleAt = null;
+  for (const p of list) p.scheduleAt = core.nextSlot(a, p.id);
+  return list.length;
+}
+
+function cleanTopic(i, base) {
+  const t = { ...base };
+  t.text = str(i.text, t.text, 500).trim();
+  if (!t.text) bad('话题内容为空');
+  t.style = str(i.style, t.style, 20).trim();
+  if (Array.isArray(i.accounts)) t.accounts = i.accounts.map(core.norm).filter(Boolean);
+  t.enabled = bool(i.enabled, t.enabled);
+  t.note = str(i.note, t.note, 500);
+  return t;
 }
 
 function addPosts(i) {
   const account = core.norm(i.account);
   if (!store.data.accounts[account]) bad(`账号 ${account || '(空)'} 不存在`);
-  const texts = (Array.isArray(i.texts) ? i.texts : [i.text]).map((t) => str(t, '', 25000).trim()).filter(Boolean);
-  if (!texts.length) bad('帖子内容为空');
+  // items: [{ text, topicId?, style? }]；兼容 texts: [...] / text
+  const raw = Array.isArray(i.items) ? i.items : (Array.isArray(i.texts) ? i.texts : [i.text]).map((text) => ({ text }));
+  const items = raw.map((x) => ({ text: str(x?.text, '', 25000).trim(), topicId: str(x?.topicId, null, 40), style: str(x?.style, '', 20) })).filter((x) => x.text);
+  if (!items.length) bad('帖子内容为空');
   let scheduleAt = null;
   if (i.scheduleAt) {
     scheduleAt = typeof i.scheduleAt === 'number' ? i.scheduleAt : Date.parse(i.scheduleAt);
     if (!Number.isFinite(scheduleAt)) bad('scheduleAt 无法解析');
   }
-  const out = texts.map((text) => ({
-    id: store.id('p'),
-    account,
-    text,
-    scheduleAt,
-    status: 'queued',
-    createdAt: Date.now(),
-    source: str(i.source, 'ui', 40),
-    postedAt: 0,
-    url: null,
-    error: '',
-  }));
-  store.data.posts.push(...out);
+  for (const x of items) if (x.topicId && !store.data.topics.some((t) => t.id === x.topicId)) bad(`话题 ${x.topicId} 不存在，整批未添加`);
+  const auto = !!i.auto && !scheduleAt;
+  const acctObj = store.data.accounts[account];
+  const out = [];
+  for (const x of items) {
+    const topic = x.topicId && store.data.topics.find((t) => t.id === x.topicId);
+    const p = {
+      id: store.id('p'),
+      account,
+      text: x.text,
+      topicId: topic ? topic.id : null,
+      topicText: topic ? topic.text : '',
+      style: x.style,
+      scheduleAt,
+      autoSchedule: auto,
+      status: 'queued',
+      createdAt: Date.now(),
+      source: str(i.source, 'ui', 40),
+      postedAt: 0,
+      url: null,
+      error: '',
+    };
+    store.data.posts.push(p); // 先放进去，下一条的 nextSlot 才会排在它后面
+    if (auto) p.scheduleAt = core.nextSlot(acctObj, p.id);
+    out.push(p);
+  }
   core.log('info', `新增 ${out.length} 条帖子到队列（来源：${out[0].source}）`, account);
   return out;
 }
@@ -107,7 +159,11 @@ function snapshot() {
     today: core.todayCounts(a.handle),
     queuedTasks: d.tasks.filter((t) => t.account === a.handle && t.status === 'queued').length,
     queuedPosts: d.posts.filter((p) => p.account === a.handle && p.status === 'queued').length,
+    dayToday: core.dayNumber(a),
+    nextPostAt: Math.min(...d.posts.filter((p) => p.account === a.handle && p.status === 'queued' && p.scheduleAt).map((p) => p.scheduleAt)) || null,
+    lastScheduledAt: Math.max(0, ...d.posts.filter((p) => p.account === a.handle && p.status === 'queued' && p.scheduleAt).map((p) => p.scheduleAt)) || null,
   }));
+  for (const a of accounts) if (!Number.isFinite(a.nextPostAt)) a.nextPostAt = null;
   const posts = [...d.posts].sort((a, b) => {
     const rank = (p) => ({ sending: 0, queued: 1, failed: 2, done: 3 })[p.status] ?? 4;
     return rank(a) - rank(b) || (a.status === 'done' ? b.postedAt - a.postedAt : (a.scheduleAt || a.createdAt) - (b.scheduleAt || b.createdAt));
@@ -118,7 +174,12 @@ function snapshot() {
     agents: Object.values(d.agents).map((g) => ({ ...g, online: Date.now() - g.lastSeen < core.ONLINE_MS })),
     accounts,
     rules: d.rules,
-    posts: posts.slice(0, 500),
+    posts: posts.slice(0, 500).map((p) => {
+      const a = d.accounts[p.account];
+      // 预览：{day} 按计划发送时间替换后的样子
+      return { ...p, preview: a && p.status !== 'done' ? core.renderText(a, p.text, p.scheduleAt || Date.now()) : p.sentText || p.text };
+    }),
+    topics: d.topics,
     tasks: [...d.tasks].sort((a, b) => (b.startedAt || b.notBefore) - (a.startedAt || a.notBefore)).slice(0, 300),
     logs: d.logs.slice(-300).reverse(),
   };
@@ -133,6 +194,10 @@ route('GET', '/api/state', () => snapshot());
 
 route('POST', '/api/agent/poll', ({ body }) => core.agentPoll(body));
 route('POST', '/api/agent/result', ({ body }) => core.agentResult(body));
+route('POST', '/api/agent/check', ({ body }) => core.agentCheck(body));
+
+// 紧急停止：body.account 为空则停全部账号
+route('POST', '/api/stop', ({ body }) => core.stopAll(body.account ? core.norm(body.account) : null));
 
 route('PATCH', '/api/config', ({ body }) => {
   const c = store.data.config;
@@ -143,8 +208,21 @@ route('PATCH', '/api/config', ({ body }) => {
 
 const acct = (p) => store.data.accounts[core.norm(decodeURIComponent(p.handle))] || bad('账号不存在');
 route('PATCH', '/api/accounts/:handle', ({ params, body }) => {
-  patchAccount(acct(params), body);
-  return { ok: true };
+  const a = acct(params);
+  const was = a.enabled;
+  patchAccount(a, body);
+  let cancelled = 0;
+  if (was && !a.enabled) {
+    cancelled = core.cancelTasksWhere((t) => t.account === a.handle, '账号已停用');
+    core.log('warn', `账号停用，取消 ${cancelled} 个任务`, a.handle);
+  }
+  return { ok: true, cancelled };
+});
+route('POST', '/api/accounts/:handle/reschedule', ({ params }) => {
+  const a = acct(params);
+  const n = reschedule(a);
+  core.log('info', `重新排期 ${n} 条帖子`, a.handle);
+  return { ok: true, count: n };
 });
 route('POST', '/api/accounts/:handle/resume', ({ params }) => {
   const a = acct(params);
@@ -158,7 +236,7 @@ route('DELETE', '/api/accounts/:handle', ({ params }) => {
   const d = store.data;
   delete d.accounts[a.handle];
   d.rules = d.rules.filter((r) => r.account !== a.handle);
-  for (const t of d.tasks) if (t.account === a.handle && t.status === 'queued') core.cancelTask(t.id);
+  core.cancelTasksWhere((t) => t.account === a.handle, '账号已删除');
   return { ok: true };
 });
 
@@ -170,7 +248,12 @@ route('POST', '/api/rules', ({ body }) => {
 });
 route('PATCH', '/api/rules/:id', ({ params, body }) => {
   const r = rule(params);
+  const was = r.enabled;
   Object.assign(r, cleanRule(body, r));
+  if (was && !r.enabled) {
+    const n = core.cancelTasksWhere((t) => t.ruleId === r.id, '规则已停用');
+    core.log('info', `规则「${r.name}」停用，取消 ${n} 个任务`, r.account);
+  }
   return r;
 });
 route('POST', '/api/rules/:id/run', ({ params }) => {
@@ -182,7 +265,7 @@ route('POST', '/api/rules/:id/run', ({ params }) => {
 route('DELETE', '/api/rules/:id', ({ params }) => {
   const r = rule(params);
   store.data.rules = store.data.rules.filter((x) => x !== r);
-  for (const t of store.data.tasks) if (t.ruleId === r.id && t.status === 'queued') core.cancelTask(t.id);
+  core.cancelTasksWhere((t) => t.ruleId === r.id, '规则已删除');
   return { ok: true };
 });
 
@@ -217,6 +300,26 @@ route('DELETE', '/api/posts/:id', ({ params }) => {
   const p = post(params);
   if (p.status === 'sending') bad('发送中，不能删除');
   store.data.posts = store.data.posts.filter((x) => x !== p);
+  return { ok: true };
+});
+
+const topic = (p) => store.data.topics.find((t) => t.id === p.id) || bad('话题不存在');
+route('GET', '/api/topics', () => store.data.topics);
+route('POST', '/api/topics', ({ body }) => {
+  const list = Array.isArray(body.items) ? body.items : [body];
+  const out = list.map((x) => cleanTopic(x, { id: store.id('tp'), text: '', style: '', accounts: [], enabled: true, note: '', usedCount: 0, lastUsedAt: 0, createdAt: Date.now() }));
+  store.data.topics.push(...out);
+  core.log('info', `新增 ${out.length} 个话题`);
+  return out;
+});
+route('PATCH', '/api/topics/:id', ({ params, body }) => {
+  const t = topic(params);
+  Object.assign(t, cleanTopic({ text: t.text, ...body }, t));
+  return t;
+});
+route('DELETE', '/api/topics/:id', ({ params }) => {
+  const t = topic(params);
+  store.data.topics = store.data.topics.filter((x) => x !== t);
   return { ok: true };
 });
 

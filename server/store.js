@@ -19,6 +19,7 @@ function defaults() {
     agents: {}, // agentId -> { handle, lastSeen, version, problem }
     accounts: {}, // handle(小写) -> 账号配置
     rules: [], // 互动规则
+    topics: [], // 自动发帖话题
     posts: [], // 发帖队列
     tasks: [], // 原子任务：search / engage / post
     history: {}, // handle -> { followed, seen, liked, replied }  (key -> ts)

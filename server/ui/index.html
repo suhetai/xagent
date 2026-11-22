@@ -46,11 +46,13 @@
     <button data-tab="accounts" class="on">账号</button>
     <button data-tab="rules">互动规则</button>
     <button data-tab="posts">发帖队列</button>
+    <button data-tab="topics">话题</button>
     <button data-tab="tasks">任务</button>
     <button data-tab="logs">日志</button>
     <button data-tab="settings">设置</button>
   </nav>
   <span id="conn">连接中…</span>
+  <button class="btn red" data-act="stop-all" title="停用所有账号，取消全部排队任务，正在执行的任务在下一步前中止">紧急停止</button>
 </header>
 
 <main>
@@ -62,7 +64,7 @@
   </section>
 
   <section id="tab-rules" hidden>
-    <p><button class="btn" data-act="rule-new">新建互动规则</button>
+    <p><button class="btn" data-act="rule-new">新建互动规则</button> <button class="btn ghost" data-act="rule-new-fb">新建回关规则</button>
       <span class="mut">每一轮：搜索 → 选出 N 个没处理过的发帖人 → 按间隔逐个 点赞/评论/关注</span></p>
     <div id="rules"></div>
   </section>
@@ -75,14 +77,29 @@
         <div><textarea id="pText" placeholder="帖子内容。勾选批量后，用单独一行 --- 分隔多条"></textarea>
           <div class="mut" id="pCount"></div></div>
         <label>定时（可选）</label>
-        <div><input type="datetime-local" id="pAt"> <span class="mut">留空 = 进入队列，按账号的「定时发帖」间隔依次发出</span></div>
+        <div><input type="datetime-local" id="pAt"> <label style="text-align:left;display:inline"><input type="checkbox" id="pAuto" checked> 自动随机排期</label>
+          <span class="mut">填了时间就按时间发；否则勾选自动排期 = 按账号间隔排到最后一条之后</span></div>
         <label></label>
         <div><label style="text-align:left"><input type="checkbox" id="pBatch"> 批量（按 --- 分隔）</label>
           <button class="btn" data-act="post-add" style="margin-left:12px">加入队列</button></div>
       </div>
     </div>
-    <p>筛选：<select id="pFilter"><option value="">全部</option><option value="queued">待发</option><option value="sending">发送中</option><option value="failed">失败</option><option value="done">已发</option></select></p>
+    <p>筛选：<select id="pFilter"><option value="">全部</option><option value="queued">待发</option><option value="sending">发送中</option><option value="failed">失败</option><option value="done">已发</option></select>
+      账号：<select id="pAcctFilter"><option value="">全部</option></select></p>
     <div id="posts"></div>
+  </section>
+
+  <section id="tab-topics" hidden>
+    <div class="warn">话题是给 Claude 写帖子用的素材。你在这里添加话题，然后对 Claude 说「按话题给每个号补 N 条」，Claude 写好后会自动随机排期，你在「发帖队列」里预览、修改或删除。风格要求在项目的 <code>STYLE.md</code>。</div>
+    <div class="card">
+      <div class="grid">
+        <label>话题</label><textarea id="tText" placeholder="每行一个话题，例如：&#10;今天的流量密码是什么&#10;恭喜我老王兄弟飞升（老王）&#10;本月目标：每天10帖+50评论，月底开通创作者收益"></textarea>
+        <label>风格</label><select id="tStyle"></select>
+        <label>适用账号</label><select id="tAccount"><option value="">全部账号</option></select>
+        <label></label><div><button class="btn" data-act="topic-add">添加</button></div>
+      </div>
+    </div>
+    <div id="topics"></div>
   </section>
 
   <section id="tab-tasks" hidden><div id="tasks"></div></section>
@@ -115,7 +132,10 @@
       <label>每日点赞上限</label><input type="number" name="like" min="0">
       <label>每日评论上限</label><input type="number" name="reply" min="0">
       <label>每日发帖上限</label><input type="number" name="post" min="0">
-      <label>定时发帖</label><div><input type="checkbox" name="planOn"> 开启：每隔 <input type="number" name="g0" min="5"> ~ <input type="number" name="g1" min="5"> 分钟，从队列取一条发出</div>
+      <label>自动排期间隔</label><div><input type="number" name="a0" min="10"> ~ <input type="number" name="a1" min="10"> 分钟 <span class="mut">Claude 写的帖子按这个随机间隔排时间</span></div>
+      <label>开始玩 X 的日期</label><div><input type="text" name="startDate" placeholder="YYYY-MM-DD" style="width:120px"> <span class="mut">帖子里的 {day} 发送时换成第几天</span></div>
+      <label>待发提醒</label><div>少于 <input type="number" name="lowWater" min="0"> 条时提示补货</div>
+      <label>手动队列</label><div><input type="checkbox" name="planOn"> 没定时间的手动帖子，每隔 <input type="number" name="g0" min="5"> ~ <input type="number" name="g1" min="5"> 分钟发一条</div>
     </div>
     <div class="foot"><button type="button" class="btn ghost" data-close>取消</button> <button class="btn" type="submit">保存</button></div>
   </form>
@@ -125,15 +145,16 @@
   <form id="fRule">
     <h3 id="rTitle">互动规则</h3>
     <div class="grid">
+      <label>类型</label><select name="type"><option value="search">搜标签互动</option><option value="followback">回关粉丝</option></select>
       <label>名称</label><input type="text" name="name">
       <label>账号</label><select name="account" class="acct-select"></select>
-      <label>搜索词</label><div><input type="text" name="query" style="width:260px"> <select name="searchMode"><option value="live">最新</option><option value="top">热门</option></select></div>
+      <label class="only-search">搜索词</label><div class="only-search"><input type="text" name="query" style="width:260px"> <select name="searchMode"><option value="live">最新</option><option value="top">热门</option></select></div>
       <label>每轮间隔</label><div><input type="number" name="everyMinMin" min="5"> ~ <input type="number" name="everyMaxMin" min="5"> 分钟</div>
       <label>每轮处理人数</label><div><input type="number" name="followsPerRun" min="1" max="50"> <span class="mut">每轮挑几个没处理过的发帖人</span></div>
       <label>人与人间隔</label><div><input type="number" name="gapMinSec" min="10"> ~ <input type="number" name="gapMaxSec" min="10"> 秒</div>
-      <label>动作</label><div><label><input type="checkbox" name="follow"> 关注</label> <label><input type="checkbox" name="like"> 点赞该帖</label> <label><input type="checkbox" name="reply"> 评论</label></div>
-      <label>评论概率</label><div><input type="number" name="replyPct" min="0" max="100"> %</div>
-      <label>评论模板</label><textarea name="replyTemplates" placeholder="每行一条，随机选用"></textarea>
+      <label class="only-search">动作</label><div class="only-search"><label><input type="checkbox" name="follow"> 关注</label> <label><input type="checkbox" name="like"> 点赞该帖</label> <label><input type="checkbox" name="reply"> 评论</label></div>
+      <label class="only-search">评论概率</label><div class="only-search"><input type="number" name="replyPct" min="0" max="100"> %</div>
+      <label class="only-search">评论模板</label><textarea class="only-search" name="replyTemplates" placeholder="每行一条，随机选用"></textarea>
       <label>启用</label><div><input type="checkbox" name="enabled"></div>
     </div>
     <div class="foot"><button type="button" class="btn ghost" data-close>取消</button> <button class="btn" type="submit">保存</button></div>
@@ -164,6 +185,7 @@ const rel = (ts) => {
 // X 字数：CJK/emoji 按 2 计，普通账号 280，蓝 V 长文 25000
 const weight = (t) => [...t].reduce((n, ch) => n + (/[\u0000-ჿ -‍‐-‟′-‷]/.test(ch) ? 1 : 2), 0);
 
+const STYLES = { daily: '日更打卡', ask: '不懂就问', report: '开奖汇报', congrats: '恭喜飞升', emo: '丧/自嘲', goal: '目标宣言' };
 const STATUS = {
   queued: ['待执行', 'b'], running: ['执行中', 'y'], done: ['完成', 'g'], failed: ['失败', 'r'],
   expired: ['过期', ''], cancelled: ['取消', ''], skipped: ['跳过', ''], sending: ['发送中', 'y'],
@@ -174,18 +196,21 @@ const TYPE = { search: '搜索', engage: '互动', post: '发帖' };
 function render() {
   // 账号
   const accs = S.accounts;
-  $('#accounts').innerHTML = accs.length ? `<table><tr><th>账号</th><th>状态</th><th>今日 关注 / 点赞 / 评论 / 发帖</th><th>活跃时段</th><th>定时发帖</th><th>队列</th><th></th></tr>${accs.map((a) => {
+  $('#accounts').innerHTML = accs.length ? `<table><tr><th>账号</th><th>状态</th><th>今日 关注 / 点赞 / 评论 / 发帖</th><th>活跃时段</th><th>待发帖子</th><th>队列</th><th></th></tr>${accs.map((a) => {
     const st = !a.enabled ? '<span class="tag">已停用</span>'
       : a.paused ? `<span class="tag r">暂停至 ${fmt(a.pausedUntil)}</span><div class="mut">${esc(a.pauseReason)}</div>`
       : !a.online ? `<span class="tag">离线</span><div class="mut">最后在线 ${rel(a.lastSeen)}</div>`
       : !a.inActiveHours ? '<span class="tag y">非活跃时段</span>' : '<span class="tag g">在线</span>';
     const c = a.today, l = a.limits;
-    const pp = a.postPlan.enabled ? `每 ${a.postPlan.minGapMin}~${a.postPlan.maxGapMin} 分钟<div class="mut">下次 ${a.postPlan.nextAt ? rel(a.postPlan.nextAt) : '-'}</div>` : '<span class="mut">关</span>';
+    const low = a.queuedPosts < a.autoPost.lowWater;
+    const pp = `<b style="color:${low ? 'var(--r)' : 'inherit'}">${a.queuedPosts} 条</b>${low ? ' <span class="tag r">该补了</span>' : ''}
+      <div class="mut">下一条 ${a.nextPostAt ? rel(a.nextPostAt) : '-'} · 排到 ${a.lastScheduledAt ? fmt(a.lastScheduledAt) : '-'}</div>
+      <div class="mut">间隔 ${a.autoPost.minGapMin}~${a.autoPost.maxGapMin} 分钟${a.dayToday ? ' · 今天第 ' + a.dayToday + ' 天' : ''}</div>`;
     return `<tr><td><b>@${esc(a.displayHandle || a.handle)}</b></td><td>${st}</td>
       <td>${c.follow}/${l.follow} · ${c.like}/${l.like} · ${c.reply}/${l.reply} · ${c.post}/${l.post}</td>
       <td>${a.activeHours[0]}:00 – ${a.activeHours[1]}:00</td><td>${pp}</td>
-      <td>任务 ${a.queuedTasks} · 帖子 ${a.queuedPosts}</td>
-      <td style="white-space:nowrap"><span class="btn ghost" data-act="acc-edit" data-id="${esc(a.handle)}">设置</span>${a.paused ? `<span class="btn ghost" data-act="acc-resume" data-id="${esc(a.handle)}">解除暂停</span>` : ''}<span class="btn red" data-act="acc-del" data-id="${esc(a.handle)}">删除</span></td></tr>`;
+      <td>任务 ${a.queuedTasks}</td>
+      <td style="white-space:nowrap"><span class="btn ghost" data-act="acc-edit" data-id="${esc(a.handle)}">设置</span><span class="btn ghost" data-act="acc-resched" data-id="${esc(a.handle)}" title="按当前间隔把自动排期的帖子重新排一遍">重排</span>${a.enabled ? `<span class="btn red" data-act="acc-stop" data-id="${esc(a.handle)}">停止</span>` : `<span class="btn ghost" data-act="acc-start" data-id="${esc(a.handle)}">启用</span>`}${a.paused ? `<span class="btn ghost" data-act="acc-resume" data-id="${esc(a.handle)}">解除暂停</span>` : ''}<span class="btn red" data-act="acc-del" data-id="${esc(a.handle)}">删除</span></td></tr>`;
   }).join('')}</table>` : '<p class="mut">还没有账号接入。</p>';
 
   $('#agents').innerHTML = S.agents.length ? `<table><tr><th>Agent</th><th>X 账号</th><th>状态</th><th>版本</th></tr>${S.agents.map((g) => `<tr><td class="mut">${esc(g.agentId.slice(0, 8))}</td><td>${g.handle ? '@' + esc(g.handle) : '-'}</td><td>${g.online ? '<span class="tag g">在线</span>' : '<span class="tag">离线</span>'} ${g.problem ? `<span class="tag r">${esc(g.problem)}</span>` : ''} <span class="mut">${rel(g.lastSeen)}</span></td><td class="mut">${esc(g.version)}</td></tr>`).join('')}</table>` : '<p class="mut">没有插件连接过。</p>';
@@ -203,21 +228,37 @@ function render() {
       <div><b>${esc(r.name)}</b> ${r.enabled ? '<span class="tag g">启用</span>' : '<span class="tag">停用</span>'} <span class="mut">@${esc(r.account)}</span></div>
       <div><span class="btn ghost" data-act="rule-run" data-id="${r.id}">立即跑一轮</span><span class="btn ghost" data-act="rule-toggle" data-id="${r.id}">${r.enabled ? '停用' : '启用'}</span><span class="btn ghost" data-act="rule-edit" data-id="${r.id}">编辑</span><span class="btn red" data-act="rule-del" data-id="${r.id}">删除</span></div>
     </div>
-    <div style="margin-top:6px">搜索 <code>${esc(r.query)}</code>（${r.searchMode === 'top' ? '热门' : '最新'}），每 ${r.everyMinMin}~${r.everyMaxMin} 分钟一轮，每轮 ${r.followsPerRun} 人，人与人间隔 ${r.gapMinSec}~${r.gapMaxSec} 秒；
+    <div style="margin-top:6px">${r.type === 'followback' ? `<span class="tag b">回关</span> 每 ${r.everyMinMin}~${r.everyMaxMin} 分钟看一次粉丝列表，每轮回关最多 ${r.followsPerRun} 人，人与人间隔 ${r.gapMinSec}~${r.gapMaxSec} 秒（优先于互关，共用每日关注上限）</div><div style="display:none">` : ''}搜索 <code>${esc(r.query)}</code>（${r.searchMode === 'top' ? '热门' : '最新'}），每 ${r.everyMinMin}~${r.everyMaxMin} 分钟一轮，每轮 ${r.followsPerRun} 人，人与人间隔 ${r.gapMinSec}~${r.gapMaxSec} 秒；
       动作：${[r.follow && '关注', r.like && '点赞', r.reply && `评论(${Math.round(r.replyProb * 100)}%，${r.replyTemplates.length} 条模板)`].filter(Boolean).join(' + ') || '无'}</div>
     <div class="mut">上一轮 ${rel(r.lastRunAt)} · 下一轮 ${r.enabled ? (r.nextRunAt ? rel(r.nextRunAt) : '账号在线时立即') : '-'} · ${esc(r.lastResult)}</div>
   </div>`).join('') : '<p class="mut">还没有规则。</p>';
 
   // 帖子
   const f = $('#pFilter').value;
-  const posts = S.posts.filter((p) => !f || p.status === f);
+  const fa = $('#pAcctFilter').value;
+  const posts = S.posts.filter((p) => (!f || p.status === f) && (!fa || p.account === fa));
   $('#posts').innerHTML = posts.length ? `<table><tr><th>状态</th><th>账号</th><th>内容</th><th>时间</th><th></th></tr>${posts.map((p) => `<tr>
     <td>${tag(p.status)}${p.error ? `<div class="mut" style="color:var(--r)">${esc(p.error)}</div>` : ''}</td>
     <td>@${esc(p.account)}</td>
-    <td class="pre">${esc(p.text)}</td>
-    <td class="mut" style="white-space:nowrap">${p.status === 'done' ? '发于 ' + fmt(p.postedAt) + (p.url ? `<br><a href="${esc(p.url)}" target="_blank">查看</a>` : '') : p.scheduleAt ? '定时 ' + fmt(p.scheduleAt) : '排队中'}<br>来源 ${esc(p.source)}</td>
-    <td style="white-space:nowrap">${['queued', 'failed'].includes(p.status) ? `<span class="btn ghost" data-act="post-edit" data-id="${p.id}">改</span>` : ''}${p.status === 'failed' ? `<span class="btn ghost" data-act="post-retry" data-id="${p.id}">重试</span>` : ''}${p.status !== 'sending' ? `<span class="btn red" data-act="post-del" data-id="${p.id}">删</span>` : ''}</td>
+    <td class="pre">${esc(p.preview ?? p.text)}${p.topicText || p.style ? `<div class="mut" style="margin-top:4px">${p.style ? `<span class="tag b">${esc(STYLES[p.style] || p.style)}</span> ` : ''}${p.topicText ? '话题：' + esc(p.topicText) : ''}</div>` : ''}</td>
+    <td class="mut" style="white-space:nowrap">${p.status === 'done' ? '发于 ' + fmt(p.postedAt) + (p.url ? `<br><a href="${esc(p.url)}" target="_blank">查看</a>` : '') : p.scheduleAt ? (p.autoSchedule ? '自动排期 ' : '定时 ') + fmt(p.scheduleAt) + '<br>' + rel(p.scheduleAt) : '排队中'}<br>来源 ${esc(p.source)}</td>
+    <td style="white-space:nowrap">${['queued', 'failed'].includes(p.status) ? `<span class="btn ghost" data-act="post-edit" data-id="${p.id}">改</span><span class="btn ghost" data-act="post-time" data-id="${p.id}">改时间</span>` : ''}${p.status === 'failed' ? `<span class="btn ghost" data-act="post-retry" data-id="${p.id}">重试</span>` : ''}${p.status !== 'sending' ? `<span class="btn red" data-act="post-del" data-id="${p.id}">删</span>` : ''}</td>
   </tr>`).join('')}</table>` : '<p class="mut">没有帖子。</p>';
+
+  // 话题
+  const queuedByTopic = {};
+  for (const p of S.posts) if (p.topicId && p.status === 'queued') queuedByTopic[p.topicId] = (queuedByTopic[p.topicId] || 0) + 1;
+  $('#topics').innerHTML = S.topics.length ? `<table><tr><th>话题</th><th>风格</th><th>账号</th><th>待发 / 已发</th><th>最近发</th><th></th></tr>${S.topics.map((t) => `<tr style="${t.enabled ? '' : 'opacity:.5'}">
+    <td>${esc(t.text)}${t.note ? `<div class="mut">${esc(t.note)}</div>` : ''}</td>
+    <td>${t.style ? `<span class="tag b">${esc(STYLES[t.style] || t.style)}</span>` : '<span class="mut">不限</span>'}</td>
+    <td>${t.accounts.length ? t.accounts.map((h) => '@' + esc(h)).join('<br>') : '<span class="mut">全部</span>'}</td>
+    <td>${queuedByTopic[t.id] || 0} / ${t.usedCount || 0}</td><td class="mut">${t.lastUsedAt ? rel(t.lastUsedAt) : '-'}</td>
+    <td style="white-space:nowrap"><span class="btn ghost" data-act="topic-toggle" data-id="${t.id}">${t.enabled ? '停用' : '启用'}</span><span class="btn red" data-act="topic-del" data-id="${t.id}">删</span></td></tr>`).join('')}</table>` : '<p class="mut">还没有话题。</p>';
+  for (const [sel, first] of [['#tAccount', '全部账号'], ['#pAcctFilter', '全部']]) {
+    const el = $(sel), v = el.value;
+    el.innerHTML = `<option value="">${first}</option>` + accs.map((a) => `<option value="${esc(a.handle)}">@${esc(a.displayHandle || a.handle)}</option>`).join('');
+    el.value = v;
+  }
 
   // 任务
   $('#tasks').innerHTML = `<table><tr><th>时间</th><th>账号</th><th>类型</th><th>内容</th><th>状态</th><th></th></tr>${S.tasks.map((t) => {
@@ -225,7 +266,7 @@ function render() {
     const desc = t.type === 'search' ? `搜索 ${esc(p.query)}${t.result ? ` → ${t.result.count} 条` : ''}`
       : t.type === 'post' ? esc((p.text || '').slice(0, 60))
       : `@${esc(p.handle)} ${[p.doFollow && '关注', p.doLike && '点赞', p.replyText && '评论「' + esc(p.replyText) + '」'].filter(Boolean).join('+')}`;
-    return `<tr><td class="mut" style="white-space:nowrap">${t.status === 'queued' ? '计划 ' + fmt(t.notBefore) + '<br>' + rel(t.notBefore) : fmt(t.doneAt || t.startedAt)}</td><td>@${esc(t.account)}</td><td>${TYPE[t.type] || t.type}</td><td>${desc}${t.error ? `<div class="mut" style="color:var(--r)">${esc(t.error)}</div>` : ''}</td><td>${tag(t.status)}</td><td>${t.status === 'queued' ? `<span class="btn red" data-act="task-cancel" data-id="${t.id}">取消</span>` : ''}</td></tr>`;
+    return `<tr><td class="mut" style="white-space:nowrap">${t.status === 'queued' ? '计划 ' + fmt(t.notBefore) + '<br>' + rel(t.notBefore) : fmt(t.doneAt || t.startedAt)}</td><td>@${esc(t.account)}</td><td>${TYPE[t.type] || t.type}</td><td>${desc}${t.error ? `<div class="mut" style="color:var(--r)">${esc(t.error)}</div>` : ''}</td><td>${tag(t.status)}</td><td>${t.status === 'queued' ? `<span class="btn red" data-act="task-cancel" data-id="${t.id}">取消</span>` : t.status === 'running' ? `<span class="btn red" data-act="task-cancel" data-id="${t.id}">停止</span>` : ''}</td></tr>`;
   }).join('')}</table>`;
 
   // 日志
@@ -254,6 +295,8 @@ document.querySelectorAll('nav button').forEach((b) => b.onclick = () => {
 });
 document.querySelectorAll('[data-close]').forEach((b) => b.onclick = () => b.closest('dialog').close());
 $('#pFilter').onchange = render;
+$('#pAcctFilter').onchange = render;
+$('#tStyle').innerHTML = '<option value="">不限（Claude 自选）</option>' + Object.entries(STYLES).map(([k, v]) => `<option value="${k}">${v}</option>`).join('');
 $('#pText').oninput = () => {
   const parts = $('#pBatch').checked ? $('#pText').value.split(/^\s*---\s*$/m) : [$('#pText').value];
   $('#pCount').textContent = parts.map((t, i) => `${parts.length > 1 ? '#' + (i + 1) + ' ' : ''}${weight(t.trim())} 字符（普通账号上限 280）`).join('，');
@@ -267,12 +310,14 @@ const ACTS = {
     f.enabled.checked = a.enabled; f.h0.value = a.activeHours[0]; f.h1.value = a.activeHours[1];
     for (const k of ['follow', 'like', 'reply', 'post']) f[k].value = a.limits[k];
     f.planOn.checked = a.postPlan.enabled; f.g0.value = a.postPlan.minGapMin; f.g1.value = a.postPlan.maxGapMin;
+    f.a0.value = a.autoPost.minGapMin; f.a1.value = a.autoPost.maxGapMin; f.startDate.value = a.autoPost.startDate || ''; f.lowWater.value = a.autoPost.lowWater;
     $('#dlgAccount').showModal();
   },
   'acc-resume': (id) => act(() => api('POST', `/api/accounts/${encodeURIComponent(id)}/resume`)),
   'acc-del': (id) => confirm(`删除账号 @${id}？相关规则和排队任务也会删除（发帖队列保留）`) && act(() => api('DELETE', `/api/accounts/${encodeURIComponent(id)}`)),
 
-  'rule-new': () => openRule(null),
+  'rule-new': () => openRule(null, RULE_NEW),
+  'rule-new-fb': () => openRule(null, RULE_NEW_FB),
   'rule-edit': (id) => openRule(S.rules.find((r) => r.id === id)),
   'rule-run': (id) => act(() => api('POST', `/api/rules/${id}/run`)),
   'rule-toggle': (id) => { const r = S.rules.find((x) => x.id === id); act(() => api('PATCH', `/api/rules/${id}`, { enabled: !r.enabled })); },
@@ -284,7 +329,7 @@ const ACTS = {
     if (!texts.length) return alert('内容为空');
     const at = $('#pAt').value ? new Date($('#pAt').value).getTime() : null;
     act(async () => {
-      await api('POST', '/api/posts', { account: $('#pAccount').value, texts, scheduleAt: at, source: 'ui' });
+      await api('POST', '/api/posts', { account: $('#pAccount').value, texts, scheduleAt: at, auto: $('#pAuto').checked, source: 'ui' });
       $('#pText').value = ''; $('#pAt').value = ''; $('#pCount').textContent = '';
     });
   },
@@ -293,9 +338,34 @@ const ACTS = {
     const t = prompt('修改内容：', p.text);
     if (t && t.trim()) act(() => api('PATCH', `/api/posts/${id}`, { text: t }));
   },
+  'post-time': (id) => {
+    const p = S.posts.find((x) => x.id === id);
+    const cur = p.scheduleAt ? new Date(p.scheduleAt) : new Date();
+    const pad = (n) => String(n).padStart(2, '0');
+    const def = `${cur.getFullYear()}-${pad(cur.getMonth() + 1)}-${pad(cur.getDate())} ${pad(cur.getHours())}:${pad(cur.getMinutes())}`;
+    const v = prompt('发送时间（YYYY-MM-DD HH:mm），清空 = 不定时：', def);
+    if (v === null) return;
+    act(() => api('PATCH', `/api/posts/${id}`, { scheduleAt: v.trim() ? new Date(v.trim().replace(' ', 'T')).getTime() : null }));
+  },
+  'acc-resched': (id) => confirm(`按 @${id} 当前的间隔设置，把自动排期的待发帖子重新排一遍？`) && act(() => api('POST', `/api/accounts/${encodeURIComponent(id)}/reschedule`)),
+  'topic-add': () => {
+    const lines = $('#tText').value.split('\n').map((x) => x.trim()).filter(Boolean);
+    if (!lines.length) return alert('话题为空');
+    const acc = $('#tAccount').value;
+    act(async () => {
+      await api('POST', '/api/topics', { items: lines.map((text) => ({ text, style: $('#tStyle').value, accounts: acc ? [acc] : [] })) });
+      $('#tText').value = '';
+    });
+  },
+  'topic-toggle': (id) => { const t = S.topics.find((x) => x.id === id); act(() => api('PATCH', `/api/topics/${id}`, { enabled: !t.enabled })); },
+  'topic-del': (id) => confirm('删除这个话题？（已写好的帖子不受影响）') && act(() => api('DELETE', `/api/topics/${id}`)),
   'post-retry': (id) => act(() => api('POST', `/api/posts/${id}/retry`)),
   'post-del': (id) => confirm('删除这条帖子？') && act(() => api('DELETE', `/api/posts/${id}`)),
   'task-cancel': (id) => act(() => api('POST', `/api/tasks/${id}/cancel`)),
+  'stop-all': () => confirm('紧急停止：停用所有账号，取消全部排队任务，正在执行的任务会在下一步之前中止。确定？') &&
+    act(async () => { const r = await api('POST', '/api/stop', {}); alert(`已停用 ${r.accounts} 个账号，取消 ${r.cancelled} 个任务。\n恢复：在「账号」页逐个点「启用」。`); }),
+  'acc-stop': (id) => confirm(`停止 @${id}：停用该账号并取消它的所有任务？`) && act(() => api('POST', '/api/stop', { account: id })),
+  'acc-start': (id) => act(() => api('PATCH', `/api/accounts/${encodeURIComponent(id)}`, { enabled: true })),
 
   'token-show': () => $('#tokenView').textContent = TOKEN,
   'token-copy': () => navigator.clipboard.writeText(TOKEN).then(() => alert('已复制')),
@@ -315,28 +385,37 @@ $('#fAccount').onsubmit = (e) => {
       activeHours: [+f.h0.value, +f.h1.value],
       limits: { follow: +f.follow.value, like: +f.like.value, reply: +f.reply.value, post: +f.post.value },
       postPlan: { enabled: f.planOn.checked, minGapMin: +f.g0.value, maxGapMin: +f.g1.value },
+      autoPost: { minGapMin: +f.a0.value, maxGapMin: +f.a1.value, startDate: f.startDate.value, lowWater: +f.lowWater.value },
     });
     $('#dlgAccount').close();
   });
 };
 
-const RULE_NEW = { name: '互关', query: '#蓝v互关', searchMode: 'live', everyMinMin: 60, everyMaxMin: 90, followsPerRun: 3, gapMinSec: 60, gapMaxSec: 180, follow: true, like: true, reply: false, replyProb: 1, replyTemplates: [], enabled: false };
-function openRule(r) {
+const RULE_NEW_FB = { type: 'followback', name: '回关', query: '', searchMode: 'live', everyMinMin: 120, everyMaxMin: 180, followsPerRun: 5, gapMinSec: 45, gapMaxSec: 120, follow: true, like: false, reply: false, replyProb: 0, replyTemplates: [], enabled: false };
+const RULE_NEW = { type: 'search', name: '互关', query: '#蓝v互关', searchMode: 'live', everyMinMin: 60, everyMaxMin: 90, followsPerRun: 3, gapMinSec: 60, gapMaxSec: 180, follow: true, like: true, reply: false, replyProb: 1, replyTemplates: [], enabled: false };
+function syncRuleType() {
+  const fb = $('#fRule').type.value === 'followback';
+  document.querySelectorAll('#fRule .only-search').forEach((el) => (el.style.display = fb ? 'none' : ''));
+}
+$('#fRule').type.onchange = syncRuleType;
+function openRule(r, preset) {
   editingRule = r ? r.id : null;
-  const v = r || RULE_NEW, f = $('#fRule');
-  $('#rTitle').textContent = r ? '编辑互动规则' : '新建互动规则';
+  const v = r || preset || RULE_NEW, f = $('#fRule');
+  $('#rTitle').textContent = (r ? '编辑' : '新建') + ((v.type === 'followback') ? '回关规则' : '互动规则');
   for (const k of ['name', 'query', 'searchMode', 'everyMinMin', 'everyMaxMin', 'followsPerRun', 'gapMinSec', 'gapMaxSec']) f[k].value = v[k];
   for (const k of ['follow', 'like', 'reply', 'enabled']) f[k].checked = v[k];
   if (r) f.account.value = r.account;
   f.replyPct.value = Math.round(v.replyProb * 100);
   f.replyTemplates.value = v.replyTemplates.join('\n');
+  f.type.value = v.type || 'search';
+  syncRuleType();
   $('#dlgRule').showModal();
 }
 $('#fRule').onsubmit = (e) => {
   e.preventDefault();
   const f = e.target;
   const body = {
-    name: f.name.value, account: f.account.value, query: f.query.value, searchMode: f.searchMode.value,
+    type: f.type.value, name: f.name.value, account: f.account.value, query: f.query.value, searchMode: f.searchMode.value,
     everyMinMin: +f.everyMinMin.value, everyMaxMin: +f.everyMaxMin.value, followsPerRun: +f.followsPerRun.value,
     gapMinSec: +f.gapMinSec.value, gapMaxSec: +f.gapMaxSec.value,
     follow: f.follow.checked, like: f.like.checked, reply: f.reply.checked, enabled: f.enabled.checked,

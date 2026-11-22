@@ -30,7 +30,17 @@ $('save').onclick = async () => {
   });
   $('save').textContent = '已保存';
   setTimeout(() => ($('save').textContent = '保存'), 1200);
-  chrome.runtime.sendMessage({ type: 'pollNow' });
+  if (!$('enabled').checked) chrome.runtime.sendMessage({ type: 'abortNow' });
+  else chrome.runtime.sendMessage({ type: 'pollNow' });
+};
+
+// 停止：中止当前任务并暂停本插件（取消勾选「启用 Agent」），重新勾选并保存即可恢复
+$('stop').onclick = async () => {
+  await chrome.storage.local.set({ enabled: false });
+  $('enabled').checked = false;
+  const r = await chrome.runtime.sendMessage({ type: 'abortNow' });
+  $('stop').textContent = r?.hadTask ? '已停止当前任务' : '已暂停';
+  setTimeout(() => ($('stop').textContent = '停止'), 2000);
 };
 
 $('poll').onclick = () => {
