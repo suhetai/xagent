@@ -5,6 +5,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { store } from './store.js';
 import * as core from './core.js';
+import * as llm from './llm.js';
 
 store.load();
 core.upgradeAccounts();
@@ -61,6 +62,18 @@ function cleanRule(i, base) {
   r.reply = bool(i.reply, r.reply);
   r.replyProb = num(i.replyProb, r.replyProb, 0, 1);
   if (Array.isArray(i.replyTemplates)) r.replyTemplates = i.replyTemplates.map((s) => str(s, '', 1000).trim()).filter(Boolean).slice(0, 200);
+  if (i.replyMode === 'ai' || i.replyMode === 'template') r.replyMode = i.replyMode;
+  r.replyMode ||= 'ai';
+  r.replyPrompt = str(i.replyPrompt, r.replyPrompt || '', 2000).trim();
+  r.replyMaxChars = Math.round(num(i.replyMaxChars, r.replyMaxChars || 30, 2, 280));
+  if (r.reply && r.type !== 'followback') {
+    if (r.replyMode === 'ai' && !r.replyPrompt) bad('AI 评论模式需要填写「给 AI 的要求」');
+    if (r.replyMode === 'template') {
+      if (!r.replyTemplates.length) bad('固定模板模式需要至少一条评论模板');
+      const bad1 = r.replyTemplates.find(llm.looksLikeInstruction);
+      if (bad1) bad(`模板「${bad1.slice(0, 20)}…」看起来是给 AI 的要求，固定模板会原样发出去。请改用「AI 生成」模式`);
+    }
+  }
   r.gapMinSec = num(i.gapMinSec, r.gapMinSec, 10, 24 * 3600);
   r.gapMaxSec = num(i.gapMaxSec, r.gapMaxSec, r.gapMinSec, 24 * 3600);
   if (r.type === 'followback') {
@@ -352,6 +365,25 @@ route('DELETE', '/api/topics/:id', ({ params }) => {
   const t = topic(params);
   store.data.topics = store.data.topics.filter((x) => x !== t);
   return { ok: true };
+});
+
+// AI 接口配置（key 不回传明文）+ 试生成
+route('GET', '/api/llm', () => llm.publicConfig());
+route('PATCH', '/api/llm', ({ body }) => llm.saveLlmConfig(body));
+route('POST', '/api/llm/test', async ({ body }) => {
+  const prompt = str(body.prompt, '', 2000).trim();
+  if (!prompt) bad('要求为空');
+  const text = str(body.text, '', 2000).trim() || '晚上好！出摊了！\n蓝V，活人！还在更推的，来交朋友。\n真诚浇友，有关必回。';
+  const n = Math.round(num(body.n, 3, 1, 5));
+  const out = [];
+  for (let k = 0; k < n; k++) {
+    try {
+      out.push(await llm.genReply({ prompt, tweetText: text, maxChars: num(body.maxChars, 30, 2, 280) }));
+    } catch (e) {
+      out.push('（失败：' + e.message + '）');
+    }
+  }
+  return { samples: out };
 });
 
 route('POST', '/api/tasks/:id/cancel', ({ params }) => ({ ok: core.cancelTask(params.id) }));

@@ -113,6 +113,15 @@
       <p><code id="tokenView">••••••</code> <button class="btn ghost" data-act="token-show">显示</button> <button class="btn ghost" data-act="token-copy">复制</button></p>
     </div>
     <div class="card">
+      <h3 style="margin-top:0">AI 接口（评论生成）</h3>
+      <div class="grid">
+        <label>接口地址</label><input type="text" id="lUrl" style="width:520px" placeholder="https://…/compatible-mode/v1（OpenAI 兼容）">
+        <label>API Key</label><div><input type="password" id="lKey" style="width:360px"> <span class="mut" id="lKeyHint"></span></div>
+        <label>模型</label><input type="text" id="lModel" style="width:220px">
+        <label></label><div><button class="btn" data-act="llm-save">保存</button> <span class="mut">key 只存在服务器 data/ 目录，不会进 git，也不会回显</span></div>
+      </div>
+    </div>
+    <div class="card">
       <h3 style="margin-top:0">全局设置</h3>
       <div class="grid">
         <label>任务过期（分钟）</label><div><input type="number" id="cExpire"> <span class="mut">电脑/浏览器没开导致排队太久的任务直接作废，不补做</span></div>
@@ -159,7 +168,15 @@
       <label>人与人间隔</label><div><input type="number" name="gapMinSec" min="10"> ~ <input type="number" name="gapMaxSec" min="10"> 秒</div>
       <label class="only-search">动作</label><div class="only-search"><label><input type="checkbox" name="follow"> 关注</label> <label><input type="checkbox" name="like"> 点赞该帖</label> <label><input type="checkbox" name="reply"> 评论</label></div>
       <label class="only-search">评论概率</label><div class="only-search"><input type="number" name="replyPct" min="0" max="100"> %</div>
-      <label class="only-search">评论模板</label><textarea class="only-search" name="replyTemplates" placeholder="每行一条，随机选用"></textarea>
+      <label class="only-search">评论方式</label><div class="only-search">
+        <label style="text-align:left"><input type="radio" name="replyMode" value="ai"> AI 生成（按要求针对每条帖子写）</label>
+        <label style="text-align:left;margin-left:12px"><input type="radio" name="replyMode" value="template"> 固定模板（原样发出）</label></div>
+      <label class="only-search reply-ai">给 AI 的要求</label><div class="only-search reply-ai">
+        <textarea name="replyPrompt" placeholder="例如：结合帖子正文，随机带一点自己的情绪，口语化，不要太多符号，不超过10个字"></textarea>
+        <div style="margin-top:4px">最长 <input type="number" name="replyMaxChars" min="2" max="280"> 字
+          <button type="button" class="btn ghost" id="rTest">试一下</button> <span class="mut">用一条示例帖子生成 3 条看看效果</span></div>
+        <div id="rTestOut" class="mut" style="white-space:pre-wrap;margin-top:4px"></div></div>
+      <label class="only-search reply-tpl">评论模板</label><textarea class="only-search reply-tpl" name="replyTemplates" placeholder="每行一条完整评论，随机选一条原样发出（不要写给 AI 的要求）"></textarea>
       <label>启用</label><div><input type="checkbox" name="enabled"></div>
     </div>
     <div class="foot"><button type="button" class="btn ghost" data-close>取消</button> <button class="btn" type="submit">保存</button></div>
@@ -234,7 +251,7 @@ function render() {
       <div><span class="btn ghost" data-act="rule-run" data-id="${r.id}">立即跑一轮</span><span class="btn ghost" data-act="rule-toggle" data-id="${r.id}">${r.enabled ? '停用' : '启用'}</span><span class="btn ghost" data-act="rule-edit" data-id="${r.id}">编辑</span><span class="btn red" data-act="rule-del" data-id="${r.id}">删除</span></div>
     </div>
     <div style="margin-top:6px">${r.type === 'followback' ? `<span class="tag b">回关</span> 每 ${r.everyMinMin}~${r.everyMaxMin} 分钟看一次粉丝列表，每轮回关最多 ${r.followsPerRun} 人，人与人间隔 ${r.gapMinSec}~${r.gapMaxSec} 秒（优先于互关，共用每日关注上限）</div><div style="display:none">` : ''}搜索 <code>${esc(r.query)}</code>（${r.searchMode === 'top' ? '热门' : '最新'}），每 ${r.everyMinMin}~${r.everyMaxMin} 分钟一轮，每轮 ${r.followsPerRun} 人，人与人间隔 ${r.gapMinSec}~${r.gapMaxSec} 秒；
-      动作：${[r.follow && '关注', r.like && '点赞', r.reply && `评论(${Math.round(r.replyProb * 100)}%，${r.replyTemplates.length} 条模板)`].filter(Boolean).join(' + ') || '无'}</div>
+      动作：${[r.follow && '关注', r.like && '点赞', r.reply && (r.replyMode === 'ai' ? `AI 评论(${Math.round(r.replyProb * 100)}%)` : `模板评论(${Math.round(r.replyProb * 100)}%，${r.replyTemplates.length} 条)`)].filter(Boolean).join(' + ') || '无'}</div>
     <table style="margin-top:6px">${r.activeAccounts.map((h) => { const st = r.state[h] || {}; return `<tr><td style="width:180px">@${esc(h)}</td><td class="mut">上一轮 ${rel(st.lastRunAt)}</td><td class="mut">下一轮 ${r.enabled ? (st.nextRunAt ? rel(st.nextRunAt) : '待定') : '-'}</td><td class="mut">${esc(st.lastResult || '')}</td></tr>`; }).join('') || '<tr><td class="mut">没有账号</td></tr>'}</table>
   </div>`).join('') : '<p class="mut">还没有规则。</p>';
 
@@ -270,7 +287,7 @@ function render() {
     const p = t.payload || {};
     const desc = t.type === 'search' ? `搜索 ${esc(p.query)}${t.result ? ` → ${t.result.count} 条` : ''}`
       : t.type === 'post' ? esc((p.text || '').slice(0, 60))
-      : `@${esc(p.handle)} ${[p.doFollow && '关注', p.doLike && '点赞', p.replyText && '评论「' + esc(p.replyText) + '」'].filter(Boolean).join('+')}`;
+      : `@${esc(p.handle)} ${[p.doFollow && '关注', p.doLike && '点赞', p.replyText ? '评论「' + esc(p.replyText) + '」' : p.replyAI ? 'AI 评论生成中…' : p.replyError ? '<span class="mut">（评论已放弃：' + esc(p.replyError) + '）</span>' : ''].filter(Boolean).join('+')}`;
     return `<tr><td class="mut" style="white-space:nowrap">${t.status === 'queued' ? '计划 ' + fmt(t.notBefore) + '<br>' + rel(t.notBefore) : fmt(t.doneAt || t.startedAt)}</td><td>@${esc(t.account)}</td><td>${TYPE[t.type] || t.type}</td><td>${desc}${t.error ? `<div class="mut" style="color:var(--r)">${esc(t.error)}</div>` : ''}</td><td>${tag(t.status)}</td><td>${t.status === 'queued' ? `<span class="btn red" data-act="task-cancel" data-id="${t.id}">取消</span>` : t.status === 'running' ? `<span class="btn red" data-act="task-cancel" data-id="${t.id}">停止</span>` : ''}</td></tr>`;
   }).join('')}</table>`;
 
@@ -376,6 +393,10 @@ const ACTS = {
 
   'token-show': () => $('#tokenView').textContent = TOKEN,
   'token-copy': () => navigator.clipboard.writeText(TOKEN).then(() => alert('已复制')),
+  'llm-save': () => act(async () => {
+    const r = await api('PATCH', '/api/llm', { baseURL: $('#lUrl').value, apiKey: $('#lKey').value, model: $('#lModel').value });
+    $('#lKey').value = ''; loadLlm(r); alert('已保存');
+  }),
   'config-save': () => act(() => api('PATCH', '/api/config', { taskExpireMinutes: +$('#cExpire').value, pauseHoursOnFatal: +$('#cPause').value })),
 };
 document.addEventListener('click', (e) => {
@@ -398,13 +419,28 @@ $('#fAccount').onsubmit = (e) => {
   });
 };
 
-const RULE_NEW_FB = { type: 'followback', name: '回关', query: '', searchMode: 'live', everyMinMin: 120, everyMaxMin: 180, followsPerRun: 5, gapMinSec: 45, gapMaxSec: 120, follow: true, like: false, reply: false, replyProb: 0, replyTemplates: [], enabled: false };
-const RULE_NEW = { type: 'search', name: '互关', query: '#蓝v互关', searchMode: 'live', everyMinMin: 60, everyMaxMin: 90, followsPerRun: 3, gapMinSec: 60, gapMaxSec: 180, follow: true, like: true, reply: false, replyProb: 1, replyTemplates: [], enabled: false };
+const RULE_NEW_FB = { type: 'followback', name: '回关', query: '', searchMode: 'live', everyMinMin: 120, everyMaxMin: 180, followsPerRun: 5, gapMinSec: 45, gapMaxSec: 120, follow: true, like: false, reply: false, replyProb: 0, replyMode: 'ai', replyPrompt: '', replyMaxChars: 30, replyTemplates: [], enabled: false };
+const RULE_NEW = { type: 'search', name: '互关', query: '#蓝v互关', searchMode: 'live', everyMinMin: 60, everyMaxMin: 90, followsPerRun: 3, gapMinSec: 60, gapMaxSec: 180, follow: true, like: true, reply: false, replyProb: 1, replyMode: 'ai', replyPrompt: '结合帖子正文内容，随机带一点自己的情绪来回复，不要太极端，口语化，不要太多符号，不超过10个字', replyMaxChars: 20, replyTemplates: [], enabled: false };
 function syncRuleType() {
   const fb = $('#fRule').type.value === 'followback';
   document.querySelectorAll('#fRule .only-search').forEach((el) => (el.style.display = fb ? 'none' : ''));
+  if (typeof syncReplyMode === 'function') syncReplyMode();
 }
 $('#fRule').type.onchange = syncRuleType;
+function syncReplyMode() {
+  const f = $('#fRule'), ai = f.replyMode.value === 'ai', fb = f.type.value === 'followback';
+  document.querySelectorAll('#fRule .reply-ai').forEach((el) => (el.style.display = fb || !ai ? 'none' : ''));
+  document.querySelectorAll('#fRule .reply-tpl').forEach((el) => (el.style.display = fb || ai ? 'none' : ''));
+}
+document.querySelectorAll('#fRule [name="replyMode"]').forEach((el) => (el.onchange = syncReplyMode));
+$('#rTest').onclick = async () => {
+  const f = $('#fRule');
+  $('#rTestOut').textContent = '生成中…';
+  try {
+    const r = await api('POST', '/api/llm/test', { prompt: f.replyPrompt.value, maxChars: +f.replyMaxChars.value, n: 3 });
+    $('#rTestOut').textContent = '示例帖子：晚上好！出摊了！蓝V，活人！还在更推的，来交朋友。\n' + r.samples.map((x, i) => `${i + 1}. ${x}`).join('\n');
+  } catch (e) { $('#rTestOut').textContent = '失败：' + e.message; }
+};
 function syncAllAccounts() {
   const all = $('#fRule').allAccounts.checked;
   document.querySelectorAll('#rAccounts .r-acc').forEach((x) => (x.disabled = all));
@@ -423,6 +459,11 @@ function openRule(r, preset) {
   syncAllAccounts();
   f.replyPct.value = Math.round(v.replyProb * 100);
   f.replyTemplates.value = v.replyTemplates.join('\n');
+  f.replyPrompt.value = v.replyPrompt || '';
+  f.replyMaxChars.value = v.replyMaxChars || 30;
+  f.replyMode.value = v.replyMode || 'ai';
+  $('#rTestOut').textContent = '';
+  syncReplyMode();
   f.type.value = v.type || 'search';
   syncRuleType();
   $('#dlgRule').showModal();
@@ -436,6 +477,7 @@ $('#fRule').onsubmit = (e) => {
     gapMinSec: +f.gapMinSec.value, gapMaxSec: +f.gapMaxSec.value,
     follow: f.follow.checked, like: f.like.checked, reply: f.reply.checked, enabled: f.enabled.checked,
     replyProb: +f.replyPct.value / 100, replyTemplates: f.replyTemplates.value.split('\n'),
+    replyMode: f.replyMode.value, replyPrompt: f.replyPrompt.value, replyMaxChars: +f.replyMaxChars.value,
   };
   act(async () => {
     await (editingRule ? api('PATCH', `/api/rules/${editingRule}`, body) : api('POST', '/api/rules', body));
@@ -443,6 +485,11 @@ $('#fRule').onsubmit = (e) => {
   });
 };
 
+function loadLlm(c) {
+  $('#lUrl').value = c.baseURL; $('#lModel').value = c.model;
+  $('#lKeyHint').textContent = c.hasKey ? `已设置（…${c.keyTail}），留空不修改` : '未设置';
+}
+api('GET', '/api/llm').then(loadLlm).catch(() => {});
 refresh();
 setInterval(refresh, 5000);
 </script>

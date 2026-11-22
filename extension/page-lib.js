@@ -110,7 +110,7 @@
           const a = $$('a[href*="/status/"]', art).find((x) => x.querySelector('time'));
           const m = a?.getAttribute('href').match(/^\/([^/]+)\/status\/(\d+)/);
           if (!m || found.has(m[2])) continue;
-          found.set(m[2], { handle: m[1], tweetId: m[2], text: txt($('[data-testid="tweetText"]', art)).slice(0, 200) });
+          found.set(m[2], { handle: m[1], tweetId: m[2], text: txt($('[data-testid="tweetText"]', art)).slice(0, 500) });
         }
       };
       for (let i = 0; i <= maxScrolls; i++) {
