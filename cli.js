@@ -78,7 +78,13 @@ try {
       );
     }
     if (!s.accounts.length) console.log('（还没有账号接入）');
-    for (const r of s.rules) console.log(`规则 ${r.id} 「${r.name}」@${r.account} ${r.enabled ? '启用' : '停用'} 下一轮 ${fmt(r.nextRunAt)} ${r.lastResult}`);
+    for (const r of s.rules) {
+      console.log(`规则 ${r.id} 「${r.name}」${r.type === 'followback' ? '[回关]' : '[' + r.query + ']'} ${r.enabled ? '启用' : '停用'} ${r.allAccounts ? '全部账号' : ''}`);
+      for (const h of r.activeAccounts) {
+        const st = r.state[h] || {};
+        console.log(`    @${h}  下一轮 ${fmt(st.nextRunAt)}  ${st.lastResult || ''}`);
+      }
+    }
   } else if (cmd === 'posts') {
     const q = new URLSearchParams();
     if (opt.status) q.set('status', opt.status);

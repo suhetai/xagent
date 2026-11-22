@@ -36,7 +36,12 @@ function cleanRule(i, base) {
   r.name = str(i.name, r.name, 60).trim() || '未命名';
   if (i.type === 'search' || i.type === 'followback') r.type = i.type;
   r.type ||= 'search';
-  if (i.account !== undefined) r.account = core.norm(i.account);
+  // 账号：accounts 数组（兼容旧的单个 account），或 allAccounts = 全部账号（含以后新增）
+  if (Array.isArray(i.accounts)) r.accounts = [...new Set(i.accounts.map(core.norm).filter(Boolean))];
+  else if (typeof i.account === 'string') r.accounts = [core.norm(i.account)].filter(Boolean);
+  r.accounts ||= [];
+  r.allAccounts = bool(i.allAccounts, r.allAccounts || false);
+  r.state ||= {};
   r.enabled = bool(i.enabled, r.enabled);
   r.query = str(i.query, r.query, 200).trim();
   r.searchMode = i.searchMode === 'top' ? 'top' : i.searchMode === 'live' ? 'live' : r.searchMode;
@@ -55,8 +60,11 @@ function cleanRule(i, base) {
     r.reply = false;
     r.follow = true;
   } else if (!r.query) bad('搜索词不能为空');
-  if (!r.account) bad('请选择账号');
-  if (!store.data.accounts[r.account]) bad(`账号 ${r.account} 不存在（先让插件接入）`);
+  if (!r.allAccounts) {
+    if (!r.accounts.length) bad('请至少选择一个账号，或勾选「全部账号」');
+    const missing = r.accounts.filter((h) => !store.data.accounts[h]);
+    if (missing.length) bad(`账号 ${missing.join(', ')} 不存在（先让插件接入）`);
+  }
   return r;
 }
 
@@ -173,7 +181,7 @@ function snapshot() {
     config: { taskExpireMinutes: d.config.taskExpireMinutes, pauseHoursOnFatal: d.config.pauseHoursOnFatal },
     agents: Object.values(d.agents).map((g) => ({ ...g, online: Date.now() - g.lastSeen < core.ONLINE_MS })),
     accounts,
-    rules: d.rules,
+    rules: d.rules.map((r) => ({ ...r, activeAccounts: core.ruleAccounts(r) })),
     posts: posts.slice(0, 500).map((p) => {
       const a = d.accounts[p.account];
       // 预览：{day} 按计划发送时间替换后的样子
@@ -235,7 +243,10 @@ route('DELETE', '/api/accounts/:handle', ({ params }) => {
   const a = acct(params);
   const d = store.data;
   delete d.accounts[a.handle];
-  d.rules = d.rules.filter((r) => r.account !== a.handle);
+  for (const r of d.rules) {
+    r.accounts = (r.accounts || []).filter((h) => h !== a.handle);
+    if (r.state) delete r.state[a.handle];
+  }
   core.cancelTasksWhere((t) => t.account === a.handle, '账号已删除');
   return { ok: true };
 });
@@ -249,16 +260,26 @@ route('POST', '/api/rules', ({ body }) => {
 route('PATCH', '/api/rules/:id', ({ params, body }) => {
   const r = rule(params);
   const was = r.enabled;
+  const before = new Set(core.ruleAccounts(r));
   Object.assign(r, cleanRule(body, r));
   if (was && !r.enabled) {
     const n = core.cancelTasksWhere((t) => t.ruleId === r.id, '规则已停用');
-    core.log('info', `规则「${r.name}」停用，取消 ${n} 个任务`, r.account);
+    core.log('info', `规则「${r.name}」停用，取消 ${n} 个任务`);
+  } else {
+    // 从规则里去掉的账号：取消它在这条规则下排队的任务
+    const now = new Set(core.ruleAccounts(r));
+    const removed = [...before].filter((h) => !now.has(h));
+    if (removed.length) {
+      const n = core.cancelTasksWhere((t) => t.ruleId === r.id && removed.includes(t.account), '已从规则中移除该账号');
+      core.log('info', `规则「${r.name}」移除账号 ${removed.join(', ')}，取消 ${n} 个任务`);
+    }
   }
   return r;
 });
 route('POST', '/api/rules/:id/run', ({ params }) => {
   const r = rule(params);
-  r.nextRunAt = 0;
+  // 立即跑一轮：每个账号错开 0~3 分钟开始，不让所有号同一秒开跑
+  for (const h of core.ruleAccounts(r)) core.ruleState(r, h).nextRunAt = Date.now() + Math.random() * 3 * 60_000;
   core.tick();
   return { ok: true };
 });

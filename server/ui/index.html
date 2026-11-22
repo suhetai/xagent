@@ -147,7 +147,11 @@
     <div class="grid">
       <label>类型</label><select name="type"><option value="search">搜标签互动</option><option value="followback">回关粉丝</option></select>
       <label>名称</label><input type="text" name="name">
-      <label>账号</label><select name="account" class="acct-select"></select>
+      <label>账号</label><div>
+        <label style="text-align:left"><input type="checkbox" name="allAccounts"> <b>全部账号</b>（包括以后新增的号）</label>
+        <div id="rAccounts" style="display:flex;flex-wrap:wrap;gap:4px 14px;margin-top:4px"></div>
+        <div class="mut">每个号各自独立运行、时间随机错开；不同号不会在 72 小时内关注同一个人，自己的号之间也不会互相关注</div>
+      </div>
       <label class="only-search">搜索词</label><div class="only-search"><input type="text" name="query" style="width:260px"> <select name="searchMode"><option value="live">最新</option><option value="top">热门</option></select></div>
       <label>每轮间隔</label><div><input type="number" name="everyMinMin" min="5"> ~ <input type="number" name="everyMaxMin" min="5"> 分钟</div>
       <label>每轮处理人数</label><div><input type="number" name="followsPerRun" min="1" max="50"> <span class="mut">每轮挑几个没处理过的发帖人</span></div>
@@ -225,12 +229,12 @@ function render() {
   // 规则
   $('#rules').innerHTML = S.rules.length ? S.rules.map((r) => `<div class="card">
     <div style="display:flex;justify-content:space-between;align-items:center">
-      <div><b>${esc(r.name)}</b> ${r.enabled ? '<span class="tag g">启用</span>' : '<span class="tag">停用</span>'} <span class="mut">@${esc(r.account)}</span></div>
+      <div><b>${esc(r.name)}</b> ${r.enabled ? '<span class="tag g">启用</span>' : '<span class="tag">停用</span>'} <span class="mut">${r.allAccounts ? '全部账号' : r.activeAccounts.length + ' 个账号'}</span></div>
       <div><span class="btn ghost" data-act="rule-run" data-id="${r.id}">立即跑一轮</span><span class="btn ghost" data-act="rule-toggle" data-id="${r.id}">${r.enabled ? '停用' : '启用'}</span><span class="btn ghost" data-act="rule-edit" data-id="${r.id}">编辑</span><span class="btn red" data-act="rule-del" data-id="${r.id}">删除</span></div>
     </div>
     <div style="margin-top:6px">${r.type === 'followback' ? `<span class="tag b">回关</span> 每 ${r.everyMinMin}~${r.everyMaxMin} 分钟看一次粉丝列表，每轮回关最多 ${r.followsPerRun} 人，人与人间隔 ${r.gapMinSec}~${r.gapMaxSec} 秒（优先于互关，共用每日关注上限）</div><div style="display:none">` : ''}搜索 <code>${esc(r.query)}</code>（${r.searchMode === 'top' ? '热门' : '最新'}），每 ${r.everyMinMin}~${r.everyMaxMin} 分钟一轮，每轮 ${r.followsPerRun} 人，人与人间隔 ${r.gapMinSec}~${r.gapMaxSec} 秒；
       动作：${[r.follow && '关注', r.like && '点赞', r.reply && `评论(${Math.round(r.replyProb * 100)}%，${r.replyTemplates.length} 条模板)`].filter(Boolean).join(' + ') || '无'}</div>
-    <div class="mut">上一轮 ${rel(r.lastRunAt)} · 下一轮 ${r.enabled ? (r.nextRunAt ? rel(r.nextRunAt) : '账号在线时立即') : '-'} · ${esc(r.lastResult)}</div>
+    <table style="margin-top:6px">${r.activeAccounts.map((h) => { const st = r.state[h] || {}; return `<tr><td style="width:180px">@${esc(h)}</td><td class="mut">上一轮 ${rel(st.lastRunAt)}</td><td class="mut">下一轮 ${r.enabled ? (st.nextRunAt ? rel(st.nextRunAt) : '待定') : '-'}</td><td class="mut">${esc(st.lastResult || '')}</td></tr>`; }).join('') || '<tr><td class="mut">没有账号</td></tr>'}</table>
   </div>`).join('') : '<p class="mut">还没有规则。</p>';
 
   // 帖子
@@ -398,13 +402,22 @@ function syncRuleType() {
   document.querySelectorAll('#fRule .only-search').forEach((el) => (el.style.display = fb ? 'none' : ''));
 }
 $('#fRule').type.onchange = syncRuleType;
+function syncAllAccounts() {
+  const all = $('#fRule').allAccounts.checked;
+  document.querySelectorAll('#rAccounts .r-acc').forEach((x) => (x.disabled = all));
+  $('#rAccounts').style.opacity = all ? 0.4 : 1;
+}
+$('#fRule').allAccounts.onchange = syncAllAccounts;
 function openRule(r, preset) {
   editingRule = r ? r.id : null;
   const v = r || preset || RULE_NEW, f = $('#fRule');
   $('#rTitle').textContent = (r ? '编辑' : '新建') + ((v.type === 'followback') ? '回关规则' : '互动规则');
   for (const k of ['name', 'query', 'searchMode', 'everyMinMin', 'everyMaxMin', 'followsPerRun', 'gapMinSec', 'gapMaxSec']) f[k].value = v[k];
   for (const k of ['follow', 'like', 'reply', 'enabled']) f[k].checked = v[k];
-  if (r) f.account.value = r.account;
+  const chosen = new Set(r ? r.accounts : []);
+  $('#rAccounts').innerHTML = S.accounts.map((a) => `<label style="text-align:left"><input type="checkbox" class="r-acc" value="${esc(a.handle)}" ${chosen.has(a.handle) ? 'checked' : ''}> @${esc(a.displayHandle || a.handle)}</label>`).join('') || '<span class="mut">还没有账号</span>';
+  f.allAccounts.checked = !!(r && r.allAccounts);
+  syncAllAccounts();
   f.replyPct.value = Math.round(v.replyProb * 100);
   f.replyTemplates.value = v.replyTemplates.join('\n');
   f.type.value = v.type || 'search';
@@ -415,7 +428,7 @@ $('#fRule').onsubmit = (e) => {
   e.preventDefault();
   const f = e.target;
   const body = {
-    type: f.type.value, name: f.name.value, account: f.account.value, query: f.query.value, searchMode: f.searchMode.value,
+    type: f.type.value, name: f.name.value, accounts: [...document.querySelectorAll('#rAccounts .r-acc:checked')].map((x) => x.value), allAccounts: f.allAccounts.checked, query: f.query.value, searchMode: f.searchMode.value,
     everyMinMin: +f.everyMinMin.value, everyMaxMin: +f.everyMaxMin.value, followsPerRun: +f.followsPerRun.value,
     gapMinSec: +f.gapMinSec.value, gapMaxSec: +f.gapMaxSec.value,
     follow: f.follow.checked, like: f.like.checked, reply: f.reply.checked, enabled: f.enabled.checked,

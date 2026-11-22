@@ -68,12 +68,52 @@ export function upgradeAccounts() {
     a.autoPost = Object.fromEntries(keep.map((k) => [k, merged[k]]));
   }
   store.data.topics ||= [];
+  // 规则从单账号 account 迁移到多账号 accounts + 每账号状态 state
+  for (const r of store.data.rules) {
+    r.type ||= 'search';
+    if (!Array.isArray(r.accounts)) r.accounts = r.account ? [r.account] : [];
+    r.allAccounts ||= false;
+    r.state ||= {};
+    if (r.account && !r.state[r.account]) r.state[r.account] = { nextRunAt: r.nextRunAt || 0, lastRunAt: r.lastRunAt || 0, lastResult: r.lastResult || '' };
+    delete r.account;
+    delete r.nextRunAt;
+    delete r.lastRunAt;
+    delete r.lastResult;
+  }
+}
+
+// 规则作用的账号：勾了「全部账号」就是当前所有账号（包括以后新增的）
+export function ruleAccounts(rule) {
+  const all = store.data.accounts;
+  return (rule.allAccounts ? Object.keys(all) : rule.accounts).filter((h) => all[h]);
+}
+
+// 每个账号各自的运行状态；新加入的账号第一轮随机延后 1~30 分钟，避免几个号同时开跑
+export function ruleState(rule, handle) {
+  rule.state ||= {};
+  rule.state[handle] ||= { nextRunAt: Date.now() + rand(1, Math.min(30, rule.everyMinMin)) * MIN, lastRunAt: 0, lastResult: '' };
+  return rule.state[handle];
+}
+
+// 跨账号去重：自己的号永远不当目标；其他号 72 小时内关注过 / 正在排队的人，本号不再去关注
+function crossAccountBlock(handle) {
+  const d = store.data;
+  const own = new Set(Object.keys(d.accounts));
+  const other = new Set();
+  const cutoff = Date.now() - 72 * 60 * MIN;
+  for (const [acc, h] of Object.entries(d.history)) {
+    if (acc === handle) continue;
+    for (const [who, ts] of Object.entries(h.followed || {})) if (ts >= cutoff) other.add(who);
+  }
+  for (const t of d.tasks) if (t.account !== handle && t.type === 'engage' && ACTIVE.has(t.status) && t.payload.doFollow) other.add(norm(t.payload.handle));
+  return { own, other };
 }
 
 export const RULE_DEFAULTS = {
   type: 'search', // search = 搜标签互动；followback = 回关粉丝
   name: '互关',
-  account: '',
+  accounts: [], // 作用的账号
+  allAccounts: false, // true = 所有账号（包括以后新增的）
   enabled: false,
   query: '#蓝v互关',
   searchMode: 'live', // live=最新, top=热门
@@ -87,9 +127,7 @@ export const RULE_DEFAULTS = {
   replyTemplates: [],
   gapMinSec: 60, // 同一轮里两个发帖人之间的间隔（秒）
   gapMaxSec: 180,
-  nextRunAt: 0,
-  lastRunAt: 0,
-  lastResult: '',
+  state: {}, // handle -> { nextRunAt, lastRunAt, lastResult }
 };
 
 // ---------- 账号状态 ----------
@@ -243,6 +281,39 @@ export function agentCheck(body) {
 }
 
 // ---------- 周期调度 ----------
+function runRuleFor(rule, acct, now) {
+  const d = store.data;
+  if (!acct || !canRun(acct)) return;
+  const st = ruleState(rule, acct.handle);
+  if (st.nextRunAt > now) return;
+  if (d.tasks.some((t) => t.ruleId === rule.id && t.account === acct.handle && ACTIVE.has(t.status))) return;
+  // 同一账号同一时间只跑一个互动轮次：别的规则这一轮还没跑完就往后推，避免关注频率叠加
+  const busy = d.tasks.some((t) => t.account === acct.handle && t.ruleId && t.ruleId !== rule.id && ACTIVE.has(t.status));
+  if (busy) {
+    st.nextRunAt = now + rand(5, 12) * MIN;
+    st.lastResult = '等待同账号其他规则这一轮结束';
+    return;
+  }
+  const c = todayCounts(acct.handle);
+  const followFull = !rule.follow || c.follow >= acct.limits.follow;
+  const likeFull = !rule.like || c.like >= acct.limits.like;
+  const replyFull = !rule.reply || c.reply >= acct.limits.reply;
+  if (followFull && likeFull && replyFull) {
+    st.nextRunAt = now + 30 * MIN;
+    st.lastResult = '今日上限已满，跳过';
+    return;
+  }
+  if (rule.type === 'followback') {
+    addTask(acct.handle, 'followers', { handle: acct.displayHandle || acct.handle, limit: Math.max(20, rule.followsPerRun * 4) }, now, { ruleId: rule.id });
+    log('info', `规则「${rule.name}」开始一轮：查看粉丝列表找未回关的`, acct.handle);
+  } else {
+    addTask(acct.handle, 'search', { query: rule.query, mode: rule.searchMode, limit: Math.max(20, rule.followsPerRun * 5) }, now, { ruleId: rule.id });
+    log('info', `规则「${rule.name}」开始一轮：搜索 ${rule.query}`, acct.handle);
+  }
+  st.lastRunAt = now;
+  st.nextRunAt = now + rand(rule.everyMinMin, Math.max(rule.everyMinMin, rule.everyMaxMin)) * MIN;
+}
+
 export function tick() {
   const d = store.data;
   const now = Date.now();
@@ -256,35 +327,7 @@ export function tick() {
   // 互动规则 → 搜索任务
   for (const rule of d.rules) {
     if (!rule.enabled) continue;
-    const acct = d.accounts[rule.account];
-    if (!acct || !canRun(acct)) continue;
-    if (rule.nextRunAt > now) continue;
-    if (d.tasks.some((t) => t.ruleId === rule.id && ACTIVE.has(t.status))) continue;
-    // 同一账号同一时间只跑一个互动轮次：别的规则这一轮还没跑完就往后推，避免关注频率叠加
-    const busy = d.tasks.some((t) => t.account === acct.handle && t.ruleId && t.ruleId !== rule.id && ACTIVE.has(t.status));
-    if (busy) {
-      rule.nextRunAt = now + rand(5, 12) * MIN;
-      rule.lastResult = '等待同账号其他规则这一轮结束';
-      continue;
-    }
-    const c = todayCounts(acct.handle);
-    const followFull = !rule.follow || c.follow >= acct.limits.follow;
-    const likeFull = !rule.like || c.like >= acct.limits.like;
-    const replyFull = !rule.reply || c.reply >= acct.limits.reply;
-    if (followFull && likeFull && replyFull) {
-      rule.nextRunAt = now + 30 * MIN;
-      rule.lastResult = '今日上限已满，跳过';
-      continue;
-    }
-    if (rule.type === 'followback') {
-      addTask(acct.handle, 'followers', { handle: acct.displayHandle || acct.handle, limit: Math.max(20, rule.followsPerRun * 4) }, now, { ruleId: rule.id });
-      log('info', `规则「${rule.name}」开始一轮：查看粉丝列表找未回关的`, acct.handle);
-    } else {
-      addTask(acct.handle, 'search', { query: rule.query, mode: rule.searchMode, limit: Math.max(20, rule.followsPerRun * 5) }, now, { ruleId: rule.id });
-      log('info', `规则「${rule.name}」开始一轮：搜索 ${rule.query}`, acct.handle);
-    }
-    rule.lastRunAt = now;
-    rule.nextRunAt = now + rand(rule.everyMinMin, Math.max(rule.everyMinMin, rule.everyMaxMin)) * MIN;
+    for (const handle of ruleAccounts(rule)) runRuleFor(rule, d.accounts[handle], now);
   }
 
   // 自动帖子错过了时间（电脑没开/隧道断了）：顺延到下一个随机时间，不在上线后集中补发
@@ -377,6 +420,10 @@ function nextTaskFor(handle) {
       // 分发前再核对一次上限，防止排队期间已经用满
       const c = todayCounts(handle);
       const p = t.payload;
+      if (store.data.accounts[norm(p.handle)]) {
+        closeTask(t, 'skipped', '目标是自己的账号');
+        continue;
+      }
       if (c.follow >= acct.limits.follow || hist(handle).seen[norm(p.handle)]) p.doFollow = false;
       if (c.like >= acct.limits.like || hist(handle).liked[p.tweetId] !== undefined) p.doLike = false;
       if (c.reply >= acct.limits.reply || hist(handle).replied[p.tweetId]) p.replyText = null;
@@ -416,7 +463,7 @@ export function agentResult(body) {
   if (t.type === 'search') {
     const rule = d.rules.find((r) => r.id === t.ruleId);
     if (body.ok && rule) scheduleEngage(rule, handle, Array.isArray(data.tweets) ? data.tweets : []);
-    else if (rule) rule.lastResult = '搜索失败：' + t.error;
+    else if (rule) ruleState(rule, handle).lastResult = '搜索失败：' + t.error;
     t.result = { count: (data.tweets || []).length }; // 不存整份搜索结果
   }
 
@@ -424,7 +471,7 @@ export function agentResult(body) {
     const rule = d.rules.find((r) => r.id === t.ruleId);
     const users = Array.isArray(data.users) ? data.users : [];
     if (body.ok && rule) scheduleFollowBack(rule, handle, users);
-    else if (rule) rule.lastResult = '读取粉丝列表失败：' + t.error;
+    else if (rule) ruleState(rule, handle).lastResult = '读取粉丝列表失败：' + t.error;
     t.result = { count: users.length };
   }
 
@@ -484,10 +531,12 @@ function scheduleFollowBack(rule, handle, users) {
   );
   const acct = d.accounts[handle];
   const left = Math.max(0, acct.limits.follow - todayCounts(handle).follow);
+  const { own } = crossAccountBlock(handle);
   const picked = [];
   for (const u of users) {
     const who = norm(u.handle);
-    if (!who || who === handle || pending.has(who) || h.seen[who] || picked.some((x) => norm(x.handle) === who)) continue;
+    // 自己的其他号不回关（避免自家账号互关被关联）
+    if (!who || own.has(who) || pending.has(who) || h.seen[who] || picked.some((x) => norm(x.handle) === who)) continue;
     picked.push(u);
     if (picked.length >= Math.min(rule.followsPerRun, left)) break;
   }
@@ -496,8 +545,9 @@ function scheduleFollowBack(rule, handle, users) {
     if (i > 0) at += rand(rule.gapMinSec, Math.max(rule.gapMinSec, rule.gapMaxSec)) * 1000;
     addTask(handle, 'engage', { handle: String(u.handle), tweetId: null, url: null, text: '', doFollow: true, doLike: false, replyText: null }, at, { ruleId: rule.id, priority: 1 });
   });
-  rule.lastResult = `${new Date().toLocaleTimeString('zh-CN', { hour12: false })} 未回关 ${users.length} 人，本轮回关 ${picked.length} 人${left === 0 ? '（今日关注已满）' : ''}`;
-  log('info', `规则「${rule.name}」${rule.lastResult}`, handle);
+  const st = ruleState(rule, handle);
+  st.lastResult = `${new Date().toLocaleTimeString('zh-CN', { hour12: false })} 未回关 ${users.length} 人，本轮回关 ${picked.length} 人${left === 0 ? '（今日关注已满）' : ''}`;
+  log('info', `规则「${rule.name}」${st.lastResult}`, handle);
 }
 
 function scheduleEngage(rule, handle, tweets) {
@@ -508,10 +558,16 @@ function scheduleEngage(rule, handle, tweets) {
   );
   const picked = [];
   const used = new Set();
+  const { own, other } = crossAccountBlock(handle);
+  let skippedCross = 0;
   for (const tw of tweets) {
     const who = norm(tw.handle);
     if (!who || !/^\d+$/.test(String(tw.tweetId))) continue;
-    if (who === handle || used.has(who) || pending.has(who)) continue;
+    if (own.has(who) || used.has(who) || pending.has(who)) continue;
+    if (other.has(who)) {
+      skippedCross++; // 别的号最近关注过/正要关注这个人
+      continue;
+    }
     if (rule.follow ? h.seen[who] : h.liked[tw.tweetId] !== undefined) continue;
     used.add(who);
     picked.push(tw);
@@ -538,6 +594,7 @@ function scheduleEngage(rule, handle, tweets) {
       { ruleId: rule.id },
     );
   });
-  rule.lastResult = `${new Date().toLocaleTimeString('zh-CN', { hour12: false })} 搜到 ${tweets.length} 条，新安排 ${picked.length} 人`;
-  log('info', `规则「${rule.name}」${rule.lastResult}`, handle);
+  const st = ruleState(rule, handle);
+  st.lastResult = `${new Date().toLocaleTimeString('zh-CN', { hour12: false })} 搜到 ${tweets.length} 条，新安排 ${picked.length} 人${skippedCross ? `（${skippedCross} 人其他号已处理，跳过）` : ''}`;
+  log('info', `规则「${rule.name}」${st.lastResult}`, handle);
 }
