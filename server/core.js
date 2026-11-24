@@ -469,15 +469,27 @@ function nextTaskFor(handle) {
         closeTask(t, 'skipped', '目标是自己的账号');
         continue;
       }
+      // 评论按规则「当前」设置决定：规则后来开了评论，排队中的任务也补上；关了评论，没发的也不发
+      const rule = t.ruleId && d.rules.find((r) => r.id === t.ruleId);
+      if (rule && rule.type !== 'followback') {
+        if (!rule.reply) {
+          p.replyText = null;
+          p.replyAI = false;
+          p.replyDecided = false;
+        } else if (!p.replyDecided) decideReply(t, rule);
+      }
+      if (c.reply >= acct.limits.reply || hist(handle).replied[p.tweetId]) {
+        p.replyText = null;
+        p.replyAI = false;
+      }
       if (p.replyAI && !p.replyText) {
         // AI 评论还在生成：先不发这个任务；等太久就放弃评论
-        if (now - t.createdAt < 90_000) continue;
+        if (now - (p.replyRequestedAt || t.createdAt) < 90_000) continue;
         p.replyAI = false;
         p.replyError = 'AI 评论生成超时';
       }
       if (c.follow >= acct.limits.follow || hist(handle).seen[norm(p.handle)]) p.doFollow = false;
       if (c.like >= acct.limits.like || hist(handle).liked[p.tweetId] !== undefined) p.doLike = false;
-      if (c.reply >= acct.limits.reply || hist(handle).replied[p.tweetId]) p.replyText = null;
       if (!p.doFollow && !p.doLike && !p.replyText) {
         closeTask(t, 'skipped', '已达上限或已处理过');
         continue;
@@ -603,6 +615,26 @@ function scheduleFollowBack(rule, handle, users) {
 
 // AI 评论生成队列：串行调用，失败就放弃这条评论（点赞/关注照常）
 let genChain = Promise.resolve();
+// 决定这条互动任务要不要评论、评论什么（用规则当前设置）；AI 评论异步生成
+function decideReply(t, rule) {
+  const p = t.payload;
+  p.replyDecided = true;
+  p.replyText = null;
+  p.replyAI = false;
+  delete p.replyError;
+  if (!rule || rule.type === 'followback' || !rule.reply || !p.tweetId) return;
+  if (Math.random() >= rule.replyProb) return;
+  if (rule.replyMode === 'ai') {
+    if (!String(rule.replyPrompt || '').trim()) return;
+    p.replyAI = true;
+    p.replyRequestedAt = Date.now();
+    queueReplyGeneration(t, rule);
+  } else {
+    const templates = (rule.replyTemplates || []).filter((x) => x.trim());
+    if (templates.length) p.replyText = pick(templates).trim();
+  }
+}
+
 function queueReplyGeneration(t, rule) {
   genChain = genChain.then(async () => {
     if (t.status !== 'queued' || !t.payload.replyAI) return;
@@ -641,13 +673,8 @@ function scheduleEngage(rule, handle, tweets) {
     if (picked.length >= rule.followsPerRun) break;
   }
   let at = Date.now();
-  const templates = (rule.replyTemplates || []).filter((s) => s.trim());
-  const aiMode = rule.replyMode === 'ai' && rule.replyPrompt.trim();
-  const toGenerate = [];
   picked.forEach((tw, i) => {
     if (i > 0) at += rand(rule.gapMinSec, Math.max(rule.gapMinSec, rule.gapMaxSec)) * 1000;
-    const wantReply = rule.reply && Math.random() < rule.replyProb;
-    const doReply = wantReply && !aiMode && templates.length;
     const t = addTask(
       handle,
       'engage',
@@ -658,15 +685,14 @@ function scheduleEngage(rule, handle, tweets) {
         text: String(tw.text || '').slice(0, 500),
         doFollow: !!rule.follow,
         doLike: !!rule.like,
-        replyText: doReply ? pick(templates).trim() : null,
-        replyAI: !!(wantReply && aiMode), // AI 评论稍后异步生成，生成好之前这个任务不会被下发
+        replyText: null,
+        replyAI: false, // decideReply 决定；AI 评论生成好之前这个任务不会被下发
       },
       at,
       { ruleId: rule.id },
     );
-    if (t.payload.replyAI) toGenerate.push(t);
+    decideReply(t, rule);
   });
-  for (const t of toGenerate) queueReplyGeneration(t, rule);
   const st = ruleState(rule, handle);
   st.lastResult = `${new Date().toLocaleTimeString('zh-CN', { hour12: false })} 搜到 ${tweets.length} 条，新安排 ${picked.length} 人${skippedCross ? `（${skippedCross} 人其他号已处理，跳过）` : ''}`;
   log('info', `规则「${rule.name}」${st.lastResult}`, handle);
