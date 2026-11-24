@@ -312,6 +312,7 @@ function runRuleFor(rule, acct, now) {
   if (busy) {
     st.nextRunAt = now + rand(5, 12) * MIN;
     st.lastResult = '等待同账号其他规则这一轮结束';
+    st.lastResultAt = now;
     return;
   }
   const c = todayCounts(acct.handle);
@@ -321,6 +322,7 @@ function runRuleFor(rule, acct, now) {
   if (followFull && likeFull && replyFull) {
     st.nextRunAt = now + 30 * MIN;
     st.lastResult = '今日上限已满，跳过';
+    st.lastResultAt = now;
     return;
   }
   if (rule.type === 'followback') {
@@ -526,7 +528,7 @@ export function agentResult(body) {
   if (t.type === 'search') {
     const rule = d.rules.find((r) => r.id === t.ruleId);
     if (body.ok && rule) scheduleEngage(rule, handle, Array.isArray(data.tweets) ? data.tweets : []);
-    else if (rule) ruleState(rule, handle).lastResult = '搜索失败：' + t.error;
+    else if (rule) Object.assign(ruleState(rule, handle), { lastResult: '搜索失败：' + t.error, lastResultAt: now });
     t.result = { count: (data.tweets || []).length }; // 不存整份搜索结果
   }
 
@@ -534,7 +536,7 @@ export function agentResult(body) {
     const rule = d.rules.find((r) => r.id === t.ruleId);
     const users = Array.isArray(data.users) ? data.users : [];
     if (body.ok && rule) scheduleFollowBack(rule, handle, users);
-    else if (rule) ruleState(rule, handle).lastResult = '读取粉丝列表失败：' + t.error;
+    else if (rule) Object.assign(ruleState(rule, handle), { lastResult: '读取粉丝列表失败：' + t.error, lastResultAt: now });
     t.result = { count: users.length };
   }
 
@@ -609,7 +611,8 @@ function scheduleFollowBack(rule, handle, users) {
     addTask(handle, 'engage', { handle: String(u.handle), tweetId: null, url: null, text: '', doFollow: true, doLike: false, replyText: null }, at, { ruleId: rule.id, priority: 1 });
   });
   const st = ruleState(rule, handle);
-  st.lastResult = `${new Date().toLocaleTimeString('zh-CN', { hour12: false })} 未回关 ${users.length} 人，本轮回关 ${picked.length} 人${left === 0 ? '（今日关注已满）' : ''}`;
+  st.lastResultAt = Date.now();
+  st.lastResult = `未回关 ${users.length} 人，本轮回关 ${picked.length} 人${left === 0 ? '（今日关注已满）' : ''}`;
   log('info', `规则「${rule.name}」${st.lastResult}`, handle);
 }
 
@@ -694,6 +697,7 @@ function scheduleEngage(rule, handle, tweets) {
     decideReply(t, rule);
   });
   const st = ruleState(rule, handle);
-  st.lastResult = `${new Date().toLocaleTimeString('zh-CN', { hour12: false })} 搜到 ${tweets.length} 条，新安排 ${picked.length} 人${skippedCross ? `（${skippedCross} 人其他号已处理，跳过）` : ''}`;
+  st.lastResultAt = Date.now();
+  st.lastResult = `搜到 ${tweets.length} 条，新安排 ${picked.length} 人${skippedCross ? `（${skippedCross} 人其他号已处理，跳过）` : ''}`;
   log('info', `规则「${rule.name}」${st.lastResult}`, handle);
 }

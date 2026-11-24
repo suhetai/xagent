@@ -215,6 +215,22 @@ const STATUS = {
 const tag = (st) => { const [t, c] = STATUS[st] || [st, '']; return `<span class="tag ${c}">${t}</span>`; };
 const TYPE = { search: '搜索', engage: '互动', post: '发帖' };
 
+// 规则卡片里每个账号一行：先看账号现在能不能跑（停用/暂停/离线/非活跃时段），再显示下一轮和上次结果（带发生时间）
+function ruleRow(r, h) {
+  const st = r.state[h] || {};
+  const a = S.accounts.find((x) => x.handle === h) || {};
+  const block = !a.enabled ? '<span class="tag">账号已停用</span>'
+    : a.paused ? '<span class="tag r">账号暂停中</span>'
+    : !a.online ? '<span class="tag">账号离线</span>'
+    : !a.inActiveHours ? '<span class="tag y">非活跃时段</span>' : '';
+  const next = !r.enabled ? '-'
+    : block ? '账号可用后运行'
+    : !st.nextRunAt || st.nextRunAt <= Date.now() ? '到期，马上运行' : rel(st.nextRunAt);
+  const at = st.lastResultAt || st.lastRunAt;
+  const result = st.lastResult ? `${esc(st.lastResult)}${at ? ` <span style="opacity:.7">（${rel(at)}）</span>` : ''}` : '';
+  return `<tr><td style="width:180px">@${esc(h)}</td><td class="mut">上一轮 ${rel(st.lastRunAt)}</td><td class="mut">下一轮 ${next}</td><td class="mut">${block ? block + ' ' : ''}${result}</td></tr>`;
+}
+
 function render() {
   // 账号
   const accs = S.accounts;
@@ -252,7 +268,7 @@ function render() {
     </div>
     <div style="margin-top:6px">${r.type === 'followback' ? `<span class="tag b">回关</span> 每 ${r.everyMinMin}~${r.everyMaxMin} 分钟看一次粉丝列表，每轮回关最多 ${r.followsPerRun} 人，人与人间隔 ${r.gapMinSec}~${r.gapMaxSec} 秒（优先于互关，共用每日关注上限）</div><div style="display:none">` : ''}搜索 <code>${esc(r.query)}</code>（${r.searchMode === 'top' ? '热门' : '最新'}），每 ${r.everyMinMin}~${r.everyMaxMin} 分钟一轮，每轮 ${r.followsPerRun} 人，人与人间隔 ${r.gapMinSec}~${r.gapMaxSec} 秒；
       动作：${[r.follow && '关注', r.like && '点赞', r.reply && (r.replyMode === 'ai' ? `AI 评论(${Math.round(r.replyProb * 100)}%)` : `模板评论(${Math.round(r.replyProb * 100)}%，${r.replyTemplates.length} 条)`)].filter(Boolean).join(' + ') || '无'}</div>
-    <table style="margin-top:6px">${r.activeAccounts.map((h) => { const st = r.state[h] || {}; return `<tr><td style="width:180px">@${esc(h)}</td><td class="mut">上一轮 ${rel(st.lastRunAt)}</td><td class="mut">下一轮 ${r.enabled ? (st.nextRunAt ? rel(st.nextRunAt) : '待定') : '-'}</td><td class="mut">${esc(st.lastResult || '')}</td></tr>`; }).join('') || '<tr><td class="mut">没有账号</td></tr>'}</table>
+    <table style="margin-top:6px">${r.activeAccounts.map((h) => ruleRow(r, h)).join('') || '<tr><td class="mut">没有账号</td></tr>'}</table>
   </div>`).join('') : '<p class="mut">还没有规则。</p>';
 
   // 帖子
