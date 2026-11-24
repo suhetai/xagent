@@ -12,6 +12,7 @@
 4. `node cli.js posts --account <h> --full` 看这个号已排和最近发过的内容，避免重复。
 5. 写一个 JSON 文件（放 /tmp），每条 `{ "text": "...", "topicId": "tpX", "style": "ask" }`，style 取 `daily|ask|report|congrats|emo|goal`。
    - 换行用 `\n\n`（一句一行、空一行）。
+   - 最后一行固定加标签 `#蓝V互关 #真诚交友 #浇朋友`（前面空一行），见 STYLE.md。
    - 「玩X的第N天」写成 `玩X的第{day}天`，发送当天自动换成真实天数（账号需设置开始日期；没设就别写天数）。
    - 不要编粉丝数/转化/收益数字，话题里给了才用。
 6. `node cli.js post add --account <h> --json /tmp/xxx.json --auto --source claude`
