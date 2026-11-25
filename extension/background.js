@@ -2,6 +2,7 @@
 const DEFAULTS = { serverUrl: 'http://127.0.0.1:7777', token: '', enabled: true };
 const HANDLE_TTL = 10 * 60_000;
 let busy = false;
+let busySince = 0;
 let current = null; // 正在执行的任务 { id, aborted }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -104,6 +105,8 @@ async function api(c, path, body) {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-token': c.token },
     body: JSON.stringify(body),
+    // 隧道断了/半开时请求可能永远不返回，必须有超时，否则整个 Agent 卡死
+    signal: AbortSignal.timeout(20_000),
   });
   if (!r.ok) throw new Error(`服务返回 ${r.status}: ${(await r.text().catch(() => '')).slice(0, 150)}`);
   return r.json();
@@ -311,8 +314,16 @@ async function execTask(tabId, t, guard, ctx) {
 }
 
 async function cycle() {
-  if (busy) return;
+  if (busy) {
+    // 看门狗：一轮轮询超过 12 分钟还没结束（正常最长约 8 分钟），说明卡死了，重载插件自愈
+    if (busySince && Date.now() - busySince > 12 * 60_000) {
+      await setStatus({ state: '检测到卡住，正在自动重载插件', lastError: `卡住 ${Math.round((Date.now() - busySince) / 60000)} 分钟` });
+      chrome.runtime.reload();
+    }
+    return;
+  }
   busy = true;
+  busySince = Date.now();
   // 执行任务期间定期调用扩展 API，防止 service worker 被回收
   const keep = setInterval(() => chrome.runtime.getPlatformInfo(), 20000);
   try {
@@ -380,5 +391,6 @@ async function cycle() {
     clearInterval(keep);
     current = null;
     busy = false;
+    busySince = 0;
   }
 }

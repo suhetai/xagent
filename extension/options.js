@@ -14,6 +14,11 @@ async function load() {
   $('enabled').checked = c.enabled !== false;
 }
 
+function ago(ts) {
+  const s = Math.round((Date.now() - ts) / 1000);
+  return s < 60 ? `${s} 秒前` : s < 3600 ? `${Math.round(s / 60)} 分钟前` : s < 86400 ? `${(s / 3600).toFixed(1)} 小时前` : `${(s / 86400).toFixed(1)} 天前`;
+}
+
 async function showStatus() {
   const { status = {} } = await chrome.storage.local.get('status');
   const t = (ts) => (ts ? new Date(ts).toLocaleTimeString() : '-');
@@ -21,7 +26,7 @@ async function showStatus() {
     `插件版本：${chrome.runtime.getManifest().version}`,
     `状态：${status.state || '-'}`,
     `X 账号：${status.handle ? '@' + status.handle : '-'}${status.problem ? '（' + status.problem + '）' : ''}`,
-    `上次轮询：${t(status.lastPoll)}`,
+    `上次轮询：${status.lastPoll ? new Date(status.lastPoll).toLocaleString('zh-CN', { hour12: false }) + '（' + ago(status.lastPoll) + '）' : '-'}`,
     `当前任务：${status.current || '无'}`,
     `上个任务：${status.lastTask || '-'}`,
     status.lastError ? `错误：${status.lastError}` : '',
