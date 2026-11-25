@@ -44,7 +44,8 @@ async function localConfig() {
 async function cfg() {
   const stored = await chrome.storage.local.get(['serverUrl', 'token', 'enabled']);
   for (const k of ['serverUrl', 'token']) if (!stored[k]) delete stored[k]; // 没手动填的用本地配置
-  const lc = await localConfig();
+  // 手动填过 token 就不用去读 local-config.json（文件不存在时 DevTools 里会显示红色的失败请求，无害但吓人）
+  const lc = stored.token ? {} : await localConfig();
   const fromFile = {};
   if (typeof lc.serverUrl === 'string' && lc.serverUrl) fromFile.serverUrl = lc.serverUrl;
   if (typeof lc.token === 'string' && lc.token) fromFile.token = lc.token;
@@ -64,7 +65,11 @@ async function diskFingerprint() {
 }
 
 // 返回 true = 正在重载。连续两次检查（间隔一个轮询周期）指纹一致才重载，避免 git pull 写到一半就重载
+let lastUpdateCheck = 0;
 async function maybeSelfUpdate() {
+  // 每 2 分钟检查一次磁盘文件，不必每 30 秒都读一遍
+  if (Date.now() - lastUpdateCheck < 2 * 60_000) return false;
+  lastUpdateCheck = Date.now();
   const { codeFingerprint, pendingFingerprint } = await chrome.storage.local.get(['codeFingerprint', 'pendingFingerprint']);
   const disk = await diskFingerprint().catch(() => null);
   if (!disk) return false;
