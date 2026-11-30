@@ -90,12 +90,26 @@
   }
 
   const api = {
+    // 识别当前登录的账号。X 不同宽度/版本的侧栏结构不一样，按几种方式依次尝试
     async whoami() {
-      const r = await waitFor(() => $('a[data-testid="AppTabBar_Profile_Link"]') || (problem() ? 'P' : null), 20000);
+      const H = /^[A-Za-z0-9_]{1,15}$/;
+      const find = () => {
+        const a = $('a[data-testid="AppTabBar_Profile_Link"]');
+        const h1 = a && (a.getAttribute('href') || '').replace(/^\//, '');
+        if (h1 && H.test(h1)) return h1;
+        const sw = $('[data-testid="SideNav_AccountSwitcher_Button"]');
+        const av = sw && sw.querySelector('[data-testid^="UserAvatar-Container-"]');
+        const h2 = av && av.getAttribute('data-testid').replace('UserAvatar-Container-', '');
+        if (h2 && H.test(h2)) return h2;
+        const m = sw && txt(sw).match(/@([A-Za-z0-9_]{1,15})/);
+        if (m) return m[1];
+        return null;
+      };
+      const r = await waitFor(() => find() || (problem() ? 'P' : null), 20000);
       const pr = problem();
       if (pr) return { ok: true, handle: null, problem: pr };
-      if (!r || r === 'P') return { ok: true, handle: null, problem: 'UNKNOWN_PAGE' };
-      return { ok: true, handle: r.getAttribute('href').replace(/^\//, ''), problem: '' };
+      if (!r || r === 'P') return { ok: true, handle: null, problem: 'UNKNOWN_PAGE [' + diag() + ']' };
+      return { ok: true, handle: r, problem: '' };
     },
 
     async collectTweets(limit = 20, maxScrolls = 8) {

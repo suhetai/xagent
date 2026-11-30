@@ -25,6 +25,7 @@ async function showStatus() {
   $('status').textContent = [
     `插件版本：${chrome.runtime.getManifest().version}`,
     `状态：${status.state || '-'}`,
+    `工作标签：${status.workTabUrl || '-'}`,
     `X 账号：${status.handle ? '@' + status.handle : '-'}${status.problem ? '（' + status.problem + '）' : ''}`,
     `上次轮询：${status.lastPoll ? new Date(status.lastPoll).toLocaleString('zh-CN', { hour12: false }) + '（' + ago(status.lastPoll) + '）' : '-'}`,
     `当前任务：${status.current || '无'}`,

@@ -228,10 +228,16 @@ async function pageRaw(tabId, name, ...args) {
 
 async function currentHandle(tabId) {
   const { handleCache } = await chrome.storage.session.get('handleCache');
-  if (handleCache?.handle && Date.now() - handleCache.at < HANDLE_TTL) return handleCache;
+  // 认出来了缓存 10 分钟；没认出来缓存 2 分钟（避免每 30 秒都跳一次首页）
+  if (handleCache && Date.now() - handleCache.at < (handleCache.handle ? HANDLE_TTL : 2 * 60_000)) return handleCache;
   const tab = await chrome.tabs.get(tabId);
   if (!/^https:\/\/x\.com\//.test(tab.url || '')) await navigate(tabId, 'https://x.com/home');
-  const r = await page(tabId, 'whoami');
+  let r = await page(tabId, 'whoami');
+  // 认不出账号（不是未登录/锁号）：可能停在没有侧栏的页面，回首页再认一次
+  if (!r.handle && !/^(NOT_LOGGED_IN|ACCOUNT_LOCKED)/.test(r.problem || '')) {
+    await navigate(tabId, 'https://x.com/home');
+    r = await page(tabId, 'whoami');
+  }
   const out = { handle: r.handle || null, problem: r.problem || r.error || '', at: Date.now() };
   await chrome.storage.session.set({ handleCache: out });
   return out;
@@ -349,7 +355,9 @@ async function cycle() {
         version: chrome.runtime.getManifest().version,
         env: await envInfo(tabId),
       });
-      await setStatus({ state: who.handle ? '在线' : '未登录 X', handle: who.handle, problem: who.problem, lastPoll: Date.now(), lastError: '' });
+      const wt = await chrome.tabs.get(tabId).catch(() => null);
+      await setStatus({ workTabUrl: wt ? (wt.url || wt.pendingUrl || '').replace(/^https:\/\//, '') : '' });
+      await setStatus({ state: who.handle ? '在线' : who.problem.startsWith('NOT_LOGGED_IN') ? '未登录 X' : '认不出账号', handle: who.handle, problem: who.problem, lastPoll: Date.now(), lastError: '' });
       if (res.reload) {
         // 控制台点了「重载插件」（Mac 上已 git pull）：重载后就用上磁盘上的新代码
         await setStatus({ state: '正在重载（控制台请求）', current: '' });

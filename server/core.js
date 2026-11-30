@@ -391,6 +391,8 @@ export function tick() {
 
 function prune() {
   const d = store.data;
+  // 3 天没报到的插件记录（重装插件后留下的旧记录）不再显示
+  for (const [id, g] of Object.entries(d.agents)) if (Date.now() - (g.lastSeen || 0) > 3 * 24 * 60 * MIN) delete d.agents[id];
   const cutoff = Date.now() - 14 * 24 * 60 * MIN;
   d.tasks = d.tasks.filter((t) => ACTIVE.has(t.status) || (t.doneAt || t.createdAt) > cutoff);
   if (d.tasks.length > 5000) {
