@@ -28,6 +28,19 @@
     fatal: FATAL.has(code),
   });
 
+  // X 的左侧栏：<header role="banner">，找不到就用包含「主页」导航的那个 nav 的外层
+  function sidebar() {
+    return $('header[role="banner"]') || $('header') || $('nav[role="navigation"]')?.parentElement || null;
+  }
+  const RESERVED = new Set(['home', 'explore', 'notifications', 'messages', 'i', 'settings', 'search', 'compose', 'jobs', 'communities', 'premium', 'premium_sign_up', 'chat', 'grok', 'bookmarks', 'lists', 'history', 'calls', 'verified-orgs-signup', 'login', 'logout', 'tos', 'privacy']);
+  function sideHandles(side) {
+    return $$('a[href]', side)
+      .map((x) => x.getAttribute('href') || '')
+      .filter((h) => /^\/[A-Za-z0-9_]{1,15}$/.test(h))
+      .map((h) => h.slice(1))
+      .filter((h) => !RESERVED.has(h.toLowerCase()));
+  }
+
   function diag() {
     const dialogs = $$('[role="dialog"],[role="alertdialog"],[data-testid="sheetDialog"]')
       .map((d) => txt(d).replace(/\s+/g, ' ').trim().slice(0, 80))
@@ -103,12 +116,28 @@
         if (h2 && H.test(h2)) return h2;
         const m = sw && txt(sw).match(/@([A-Za-z0-9_]{1,15})/);
         if (m) return m[1];
+        // 新版 X 界面（部分账号灰度）没有上面这些 data-testid，改看左侧栏本身：
+        // 侧栏左下角显示「昵称 @handle」，侧栏里只有这一处 @，最可靠
+        const side = sidebar();
+        const m2 = side && txt(side).match(/@([A-Za-z0-9_]{1,15})\b/);
+        if (m2) return m2[1];
+        // 再不行：侧栏里指向「/某个handle」的链接就是 Profile（排除 /home、/explore 这类固定页面）
+        const own = side && sideHandles(side)[0];
+        if (own) return own;
+        const pl = $$('a[aria-label]').find((x) => /^(Profile|个人资料|個人資料)$/i.test(x.getAttribute('aria-label')));
+        const h3 = pl && (pl.getAttribute('href') || '').replace(/^\//, '');
+        if (h3 && H.test(h3)) return h3;
         return null;
       };
       const r = await waitFor(() => find() || (problem() ? 'P' : null), 20000);
       const pr = problem();
       if (pr) return { ok: true, handle: null, problem: pr };
-      if (!r || r === 'P') return { ok: true, handle: null, problem: 'UNKNOWN_PAGE [' + diag() + ']' };
+      if (!r || r === 'P') {
+        // 附上侧栏里看到的东西，方便判断新界面长什么样
+        const side = sidebar();
+        const links = side ? $$('a[href]', side).map((x) => x.getAttribute('href')).filter((h) => h.startsWith('/')).slice(0, 15).join(',') : '';
+        return { ok: true, handle: null, problem: `UNKNOWN_PAGE [${diag()}；侧栏${side ? '有' : '无'}${links ? '；链接 ' + links : ''}]` };
+      }
       return { ok: true, handle: r, problem: '' };
     },
 
