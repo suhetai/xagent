@@ -36,6 +36,8 @@
   dialog h3 { margin-top: 0; }
   dialog .foot { margin-top: 16px; text-align: right; }
   .warn { background: #fff8e6; border: 1px solid #f5d48a; padding: 8px 12px; border-radius: 6px; font-size: 13px; margin-bottom: 12px; }
+  .filters { margin: 0 0 10px; }
+  .filters select { margin-right: 14px; }
   code { background: #f1f5f9; padding: 1px 5px; border-radius: 3px; }
 </style>
 </head>
@@ -103,8 +105,19 @@
     <div id="topics"></div>
   </section>
 
-  <section id="tab-tasks" hidden><div id="tasks"></div></section>
-  <section id="tab-logs" hidden><div id="logs"></div></section>
+  <section id="tab-tasks" hidden>
+    <p class="filters">账号 <select id="fTaskAccount" class="f-acct"></select>
+      类型 <select id="fTaskType"><option value="">全部</option><option value="search">搜索</option><option value="engage">互动</option><option value="followers">读粉丝</option><option value="post">发帖</option><option value="dump">诊断</option></select>
+      状态 <select id="fTaskStatus"><option value="">全部</option><option value="queued">待执行</option><option value="running">执行中</option><option value="done">完成</option><option value="failed">失败</option><option value="skipped">跳过</option><option value="cancelled">取消</option><option value="expired">过期</option></select>
+      <span class="mut" id="fTaskCount"></span></p>
+    <div id="tasks"></div>
+  </section>
+  <section id="tab-logs" hidden>
+    <p class="filters">账号 <select id="fLogAccount" class="f-acct"></select>
+      级别 <select id="fLogLevel"><option value="">全部</option><option value="info">信息</option><option value="warn">警告</option><option value="error">错误</option></select>
+      <span class="mut" id="fLogCount"></span></p>
+    <div id="logs"></div>
+  </section>
 
   <section id="tab-settings" hidden>
     <div class="card">
@@ -292,7 +305,9 @@ function render() {
     <td>${t.accounts.length ? t.accounts.map((h) => '@' + esc(h)).join('<br>') : '<span class="mut">全部</span>'}</td>
     <td>${queuedByTopic[t.id] || 0} / ${t.usedCount || 0}</td><td class="mut">${t.lastUsedAt ? rel(t.lastUsedAt) : '-'}</td>
     <td style="white-space:nowrap"><span class="btn ghost" data-act="topic-toggle" data-id="${t.id}">${t.enabled ? '停用' : '启用'}</span><span class="btn red" data-act="topic-del" data-id="${t.id}">删</span></td></tr>`).join('')}</table>` : '<p class="mut">还没有话题。</p>';
-  for (const [sel, first] of [['#tAccount', '全部账号'], ['#pAcctFilter', '全部']]) {
+  $('#fTaskCount').textContent = `显示 ${S.tasks.length} 条${S.tasks.length >= 300 ? '（最近 300 条）' : ''}`;
+  $('#fLogCount').textContent = `显示 ${S.logs.length} 条${S.logs.length >= 300 ? '（最近 300 条）' : ''}`;
+  for (const [sel, first] of [['#tAccount', '全部账号'], ['#pAcctFilter', '全部'], ['#fTaskAccount', '全部'], ['#fLogAccount', '全部']]) {
     const el = $(sel), v = el.value;
     el.innerHTML = `<option value="">${first}</option>` + accs.map((a) => `<option value="${esc(a.handle)}">@${esc(a.displayHandle || a.handle)}</option>`).join('');
     el.value = v;
@@ -304,7 +319,7 @@ function render() {
     const desc = t.type === 'search' ? `搜索 ${esc(p.query)}${t.result ? ` → ${t.result.count} 条` : ''}`
       : t.type === 'post' ? esc((p.text || '').slice(0, 60))
       : `@${esc(p.handle)} ${[p.doFollow && '关注', p.doLike && '点赞', p.replyText ? '评论「' + esc(p.replyText) + '」' : p.replyAI ? 'AI 评论生成中…' : p.replyError ? '<span class="mut">（评论已放弃：' + esc(p.replyError) + '）</span>' : ''].filter(Boolean).join('+')}`;
-    return `<tr><td class="mut" style="white-space:nowrap">${t.status === 'queued' ? '计划 ' + fmt(t.notBefore) + '<br>' + rel(t.notBefore) : fmt(t.doneAt || t.startedAt)}</td><td>@${esc(t.account)}</td><td>${TYPE[t.type] || t.type}</td><td>${desc}${t.error ? `<div class="mut" style="color:var(--r)">${esc(t.error)}</div>` : ''}</td><td>${tag(t.status)}</td><td>${t.status === 'queued' ? `<span class="btn red" data-act="task-cancel" data-id="${t.id}">取消</span>` : t.status === 'running' ? `<span class="btn red" data-act="task-cancel" data-id="${t.id}">停止</span>` : ''}</td></tr>`;
+    return `<tr><td class="mut" style="white-space:nowrap">${t.status === 'queued' ? '计划 ' + fmt(t.notBefore) + '<br>' + rel(t.notBefore) : fmt(t.doneAt || t.startedAt)}</td><td>@${esc(t.account)}</td><td>${TYPE[t.type] || t.type}</td><td>${desc}${t.error ? `<div class="mut" style="color:var(--r)">${esc(t.error)}</div>` : ''}</td><td>${tag(t.status)}</td><td>${t.status === 'queued' ? `<span class="btn red" data-act="task-cancel" data-id="${t.id}" style="white-space:nowrap">取消</span>` : t.status === 'running' ? `<span class="btn red" data-act="task-cancel" data-id="${t.id}" style="white-space:nowrap">停止</span>` : ''}</td></tr>`;
   }).join('')}</table>`;
 
   // 日志
@@ -318,7 +333,12 @@ function render() {
 
 async function refresh() {
   try {
-    S = await api('GET', '/api/state');
+    const q = new URLSearchParams();
+    for (const [k, id] of [['taskAccount', 'fTaskAccount'], ['taskType', 'fTaskType'], ['taskStatus', 'fTaskStatus'], ['logAccount', 'fLogAccount'], ['logLevel', 'fLogLevel']]) {
+      const v = document.getElementById(id).value;
+      if (v) q.set(k, v);
+    }
+    S = await api('GET', '/api/state' + (q.toString() ? '?' + q : ''));
     render();
     $('#conn').textContent = '已连接 · ' + new Date().toLocaleTimeString('zh-CN', { hour12: false });
   } catch (e) {
@@ -333,6 +353,8 @@ document.querySelectorAll('nav button').forEach((b) => b.onclick = () => {
 });
 document.querySelectorAll('[data-close]').forEach((b) => b.onclick = () => b.closest('dialog').close());
 $('#pFilter').onchange = render;
+// 任务/日志筛选：改了马上重新向服务端取
+['fTaskAccount', 'fTaskType', 'fTaskStatus', 'fLogAccount', 'fLogLevel'].forEach((id) => (document.getElementById(id).onchange = refresh));
 $('#pAcctFilter').onchange = render;
 $('#tStyle').innerHTML = '<option value="">不限（Claude 自选）</option>' + Object.entries(STYLES).map(([k, v]) => `<option value="${k}">${v}</option>`).join('');
 $('#pText').oninput = () => {

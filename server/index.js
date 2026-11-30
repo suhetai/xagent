@@ -178,8 +178,11 @@ function addPosts(i) {
 }
 
 // ---------- 状态快照 ----------
-function snapshot() {
+function snapshot(q = new URLSearchParams()) {
   const d = store.data;
+  // 任务/日志筛选在服务端做：先筛再取最近 300 条，筛某个号时不会因为被别的号挤掉而看不全
+  const tAcc = core.norm(q.get('taskAccount') || ''), tType = q.get('taskType') || '', tStatus = q.get('taskStatus') || '';
+  const lAcc = core.norm(q.get('logAccount') || ''), lLevel = q.get('logLevel') || '';
   const accounts = Object.values(d.accounts).map((a) => ({
     ...a,
     online: core.isOnline(a),
@@ -210,11 +213,12 @@ function snapshot() {
       return { ...p, preview: a && p.status !== 'done' ? core.renderText(a, p.text, p.scheduleAt || Date.now()) : p.sentText || p.text };
     }),
     topics: d.topics,
-    tasks: [...d.tasks]
+    tasks: d.tasks
+      .filter((t) => (!tAcc || t.account === tAcc) && (!tType || t.type === tType) && (!tStatus || t.status === tStatus))
       .sort((a, b) => (b.startedAt || b.notBefore) - (a.startedAt || a.notBefore))
       .slice(0, 300)
       .map((t) => (t.type === 'dump' && t.result ? { ...t, result: { url: t.result.url, lines: t.result.lines } } : t)), // 诊断结果很大，单独接口取
-    logs: d.logs.slice(-300).reverse(),
+    logs: d.logs.filter((l) => (!lAcc || l.account === lAcc) && (!lLevel || l.level === lLevel)).slice(-300).reverse(),
   };
 }
 
@@ -223,7 +227,7 @@ const routes = [];
 const route = (method, pattern, fn) =>
   routes.push({ method, re: new RegExp('^' + pattern.replace(/:(\w+)/g, '(?<$1>[^/]+)') + '$'), fn });
 
-route('GET', '/api/state', () => snapshot());
+route('GET', '/api/state', ({ query }) => snapshot(query));
 
 route('POST', '/api/agent/poll', ({ body }) => core.agentPoll(body));
 route('POST', '/api/agent/result', ({ body }) => core.agentResult(body));
