@@ -75,8 +75,16 @@
   function editor(root = document) {
     const box = root.querySelector('[data-testid="tweetTextarea_0"]');
     if (box) return box.isContentEditable ? box : box.querySelector('[contenteditable="true"]') || box;
-    return root.querySelector('[contenteditable="true"][role="textbox"]') || root.querySelector('[contenteditable="true"]');
+    // 新界面：发帖框/回复框是 <form> 里的普通 <textarea>
+    return (
+      root.querySelector('[contenteditable="true"][role="textbox"]') ||
+      root.querySelector('[contenteditable="true"]') ||
+      root.querySelector('form textarea') ||
+      (root !== document ? root.querySelector('textarea') : null)
+    );
   }
+  // 输入框里现在的内容（textarea 用 value，富文本用 innerText）
+  const edText = (ed) => (ed ? (ed.tagName === 'TEXTAREA' ? ed.value : txt(ed)) : '');
 
   // 发帖/回复按钮：只在输入框所在的弹窗/表单范围内按文字找，避免点到页面上别的按钮
   const POST_WORDS = ['Post', 'Post all', '发帖', '发布', '全部发布', '發佈', '發文'];
@@ -99,8 +107,14 @@
   const FOLLOWING_RE = /following|unfollow|pending|正在关注|已关注|取消关注|已请求|已申請/i;
   const FOLLOW_RE = /follow|关注|回关|關注/i;
 
-  // 帖子：<article>，且含指向 /status/ 的时间链接（新旧界面都有）
-  const tweetArticles = () => $$('article').filter((a) => a.querySelector('a[href*="/status/"] time'));
+  // 帖子：<article>，含形如 /用户名/status/数字 的链接（新界面没有 <time>，时间是链接文字；/analytics 之类带后缀的不算）
+  function statusLinks(art) {
+    return $$('a[href*="/status/"]', art)
+      .map((a) => (a.getAttribute('href') || '').match(/^\/([A-Za-z0-9_]{1,15})\/status\/(\d+)$/))
+      .filter(Boolean)
+      .map((m) => ({ handle: m[1], tweetId: m[2] }));
+  }
+  const tweetArticles = () => $$('article').filter((a) => statusLinks(a).length);
   const tweetTextOf = (art) => txt($('[data-testid="tweetText"]', art) || $('div[lang]', art));
 
   // 点赞按钮（帖子内）：旧 testid like/unlike；新界面按 aria-label
@@ -116,6 +130,19 @@
 
   // X 的输入框是 Draft.js，直接改 DOM 不生效。优先模拟粘贴（支持换行），失败再用 insertText。
   async function insertText(ed, text) {
+    if (ed.tagName === 'TEXTAREA') {
+      // 新界面的 <textarea>：用 insertText（会触发 React 的 input 事件），不行就用原生 setter + input 事件
+      ed.focus();
+      await sleep(300);
+      document.execCommand('insertText', false, text);
+      await sleep(500);
+      if (!ed.value.trim()) {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(ed, text);
+        ed.dispatchEvent(new Event('input', { bubbles: true }));
+        await sleep(500);
+      }
+      return !!ed.value.trim();
+    }
     ed.focus();
     await sleep(300);
     const dt = new DataTransfer();
@@ -136,7 +163,7 @@
   };
 
   function articleFor(tweetId) {
-    return $$('article').find((a) => a.querySelector(`a[href*="/status/${tweetId}"] time`)) || null;
+    return $$('article').find((a) => statusLinks(a).some((s) => s.tweetId === String(tweetId))) || null;
   }
 
   const api = {
@@ -187,10 +214,10 @@
       const grab = () => {
         for (const art of tweetArticles()) {
           if (art.querySelector('[data-testid="socialContext"]')) continue; // 转推/置顶
-          const a = $$('a[href*="/status/"]', art).find((x) => x.querySelector('time'));
-          const m = a?.getAttribute('href').match(/^\/([^/]+)\/status\/(\d+)/);
-          if (!m || found.has(m[2])) continue;
-          found.set(m[2], { handle: m[1], tweetId: m[2], text: tweetTextOf(art).slice(0, 500) });
+          // 帖子头部的第一个 /用户名/status/数字 链接就是这条帖子本身（引用的帖子在后面）
+          const s = statusLinks(art)[0];
+          if (!s || found.has(s.tweetId)) continue;
+          found.set(s.tweetId, { handle: s.handle, tweetId: s.tweetId, text: tweetTextOf(art).slice(0, 500) });
         }
       };
       for (let i = 0; i <= maxScrolls; i++) {
@@ -204,12 +231,19 @@
 
     // 粉丝列表里带「关注/回关」按钮（-follow）的就是还没关注回去的；-unfollow / -cancel 是已关注 / 已申请
     async collectFollowers(limit = 20, maxScrolls = 6) {
-      const first = await waitFor(() => $('[data-testid="UserCell"]') || $('[data-testid="emptyState"]') || problem(), 25000);
+      // 新界面没有 UserCell：直接找 aria-label 为「Follow back @xx / Follow @xx / 回关 @xx / 关注 @xx」的按钮
+      const FB = /^(Follow back|Follow|回关|关注|回關|關注)\s+@([A-Za-z0-9_]{1,15})$/i;
+      const fbButtons = () => $$('button,[role="button"]').filter((b) => FB.test((b.getAttribute('aria-label') || '').trim()));
+      const first = await waitFor(() => $('[data-testid="UserCell"]') || fbButtons()[0] || $('[data-testid="emptyState"]') || problem(), 25000);
       const pr = problem();
       if (pr) return fail(pr);
       if (!first) return fail('FOLLOWERS_TIMEOUT');
       const found = new Map();
       const grab = () => {
+        for (const b of fbButtons()) {
+          const h = (b.getAttribute('aria-label') || '').trim().match(FB)[2];
+          if (!found.has(h.toLowerCase())) found.set(h.toLowerCase(), { handle: h });
+        }
         for (const cell of $$('[data-testid="UserCell"]')) {
           const btn = $('[data-testid$="-follow"]', cell);
           if (!btn) continue;
@@ -286,8 +320,8 @@
       if (!btn) return fail('REPLY_BUTTON_DISABLED');
       await click(btn);
       const done = await waitFor(() => {
-        const e = editor();
-        return !e || !e.innerText.trim();
+        // 看刚才输入的那个框：被清空或随弹窗消失 = 发出去了（不能随便找一个框，首页还有个空的输入框）
+        return !ed.isConnected || !edText(ed).trim();
       }, 15000);
       const lim = limitHit();
       if (lim) return fail('RATE_LIMITED', lim);
@@ -340,8 +374,8 @@
       if (!btn) return fail('POST_BUTTON_DISABLED', '可能超出字数限制');
       await click(btn);
       const done = await waitFor(() => {
-        const e = editor();
-        return !e || !e.innerText.trim();
+        // 看刚才输入的那个框：被清空或随弹窗消失 = 发出去了（不能随便找一个框，首页还有个空的输入框）
+        return !ed.isConnected || !edText(ed).trim();
       }, 15000);
       const lim = limitHit();
       if (lim) return fail('RATE_LIMITED', lim);
