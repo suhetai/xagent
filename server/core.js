@@ -1,4 +1,6 @@
 // 调度核心：把「规则 / 发帖计划」拆成原子任务，按账号限频、限额后分发给插件 Agent。
+import fs from 'node:fs';
+import path from 'node:path';
 import { store } from './store.js';
 import { genReply, looksLikeInstruction } from './llm.js';
 
@@ -403,6 +405,15 @@ function prune() {
 }
 
 // ---------- 插件接口 ----------
+const EXT_MANIFEST = path.join(import.meta.dirname, '..', 'extension', 'manifest.json');
+function latestExtVersion() {
+  try {
+    return JSON.parse(fs.readFileSync(EXT_MANIFEST, 'utf8')).version;
+  } catch {
+    return '';
+  }
+}
+
 export function createDump(handle, url) {
   const t = addTask(handle, 'dump', { url, maxLines: 2500 }, Date.now(), { priority: 9 });
   log('info', `诊断：导出页面结构 ${url}`, handle);
@@ -441,8 +452,11 @@ export function agentPoll(body) {
     const was = prev.env?.windowState ? `，掉线前窗口状态：${prev.env.windowState}${prev.env.tabFrozen ? '，标签被冻结' : ''}` : '';
     log('warn', `插件 ${mins} 分钟没有报到，现在恢复${was}`, handle || null);
   }
-  // 控制台点了「重载插件」：下次轮询时让插件重载自己（用户已在 Mac 上 git pull）
-  if (prev.reloadPending) {
+  // 控制台点了「重载插件」：下次轮询时让插件重载自己（用户已在 Mac 上 git pull）。
+  // 已经是最新版的（比如用户刚手动刷新过）就不用再重载了
+  if (prev.reloadPending && body.version && body.version === latestExtVersion()) {
+    log('info', `插件已是最新版 ${body.version}，跳过重载`, handle || null);
+  } else if (prev.reloadPending) {
     log('info', `插件重载（${body.version || '?'} → 磁盘上的新版本）`, handle || null);
     store.save();
     return { task: null, reload: true };
