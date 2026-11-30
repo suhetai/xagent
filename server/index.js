@@ -210,7 +210,10 @@ function snapshot() {
       return { ...p, preview: a && p.status !== 'done' ? core.renderText(a, p.text, p.scheduleAt || Date.now()) : p.sentText || p.text };
     }),
     topics: d.topics,
-    tasks: [...d.tasks].sort((a, b) => (b.startedAt || b.notBefore) - (a.startedAt || a.notBefore)).slice(0, 300),
+    tasks: [...d.tasks]
+      .sort((a, b) => (b.startedAt || b.notBefore) - (a.startedAt || a.notBefore))
+      .slice(0, 300)
+      .map((t) => (t.type === 'dump' && t.result ? { ...t, result: { url: t.result.url, lines: t.result.lines } } : t)), // 诊断结果很大，单独接口取
     logs: d.logs.slice(-300).reverse(),
   };
 }
@@ -384,6 +387,20 @@ route('POST', '/api/llm/test', async ({ body }) => {
     }
   }
   return { samples: out };
+});
+
+// 诊断：让某账号的插件导出指定页面的结构
+route('POST', '/api/debug/dump', ({ body }) => {
+  const h = core.norm(body.account);
+  if (!store.data.accounts[h]) bad('账号不存在');
+  const url = str(body.url, 'https://x.com/home', 500);
+  if (!/^https:\/\/(x|twitter)\.com\//.test(url)) bad('只能导出 x.com 页面');
+  return core.createDump(h, url);
+});
+route('GET', '/api/debug/dump/:id', ({ params }) => {
+  const t = store.data.tasks.find((x) => x.id === params.id && x.type === 'dump');
+  if (!t) bad('诊断任务不存在');
+  return { id: t.id, status: t.status, error: t.error || '', result: t.result || null };
 });
 
 route('POST', '/api/tasks/:id/cancel', ({ params }) => ({ ok: core.cancelTask(params.id) }));

@@ -71,10 +71,47 @@
     el.click();
   }
 
+  // 新版 X 界面（部分账号灰度）去掉了很多 data-testid。下面每个查找都是「旧 testid 优先，找不到再用通用特征」。
   function editor(root = document) {
     const box = root.querySelector('[data-testid="tweetTextarea_0"]');
-    if (!box) return null;
-    return box.isContentEditable ? box : box.querySelector('[contenteditable="true"]') || box;
+    if (box) return box.isContentEditable ? box : box.querySelector('[contenteditable="true"]') || box;
+    return root.querySelector('[contenteditable="true"][role="textbox"]') || root.querySelector('[contenteditable="true"]');
+  }
+
+  // 发帖/回复按钮：只在输入框所在的弹窗/表单范围内按文字找，避免点到页面上别的按钮
+  const POST_WORDS = ['Post', 'Post all', '发帖', '发布', '全部发布', '發佈', '發文'];
+  const REPLY_WORDS = ['Reply', '回复', '回覆'];
+  function actionBtn(ed, words) {
+    if (!ed) return null;
+    let scope = ed.closest('[role="dialog"]') || ed.closest('form');
+    if (!scope) {
+      scope = ed;
+      for (let i = 0; i < 8 && scope.parentElement; i++) scope = scope.parentElement;
+    }
+    return (
+      $$('button,[role="button"]', scope).find(
+        (b) => words.includes(txt(b).trim()) && !b.disabled && b.getAttribute('aria-disabled') !== 'true',
+      ) || null
+    );
+  }
+
+  // 关注按钮文字（中英）：先判断「已关注/已申请」，再判断「关注/回关」
+  const FOLLOWING_RE = /following|unfollow|pending|正在关注|已关注|取消关注|已请求|已申請/i;
+  const FOLLOW_RE = /follow|关注|回关|關注/i;
+
+  // 帖子：<article>，且含指向 /status/ 的时间链接（新旧界面都有）
+  const tweetArticles = () => $$('article').filter((a) => a.querySelector('a[href*="/status/"] time'));
+  const tweetTextOf = (art) => txt($('[data-testid="tweetText"]', art) || $('div[lang]', art));
+
+  // 点赞按钮（帖子内）：旧 testid like/unlike；新界面按 aria-label
+  function likeState(art) {
+    const un = $('[data-testid="unlike"]', art);
+    if (un) return { liked: true, btn: un };
+    const lk = $('[data-testid="like"]', art);
+    if (lk) return { liked: false, btn: lk };
+    const b = $$('button,[role="button"]', art).find((x) => /like|喜欢|喜歡|赞/i.test(x.getAttribute('aria-label') || ''));
+    if (!b) return null;
+    return { liked: /liked|unlike|已喜欢|取消喜欢|已赞/i.test(b.getAttribute('aria-label') || ''), btn: b };
   }
 
   // X 的输入框是 Draft.js，直接改 DOM 不生效。优先模拟粘贴（支持换行），失败再用 insertText。
@@ -99,7 +136,7 @@
   };
 
   function articleFor(tweetId) {
-    return $$('article[data-testid="tweet"]').find((a) => a.querySelector(`a[href*="/status/${tweetId}"] time`)) || null;
+    return $$('article').find((a) => a.querySelector(`a[href*="/status/${tweetId}"] time`)) || null;
   }
 
   const api = {
@@ -142,18 +179,18 @@
     },
 
     async collectTweets(limit = 20, maxScrolls = 8) {
-      const first = await waitFor(() => $('article[data-testid="tweet"]') || $('[data-testid="emptyState"]') || problem(), 25000);
+      const first = await waitFor(() => tweetArticles()[0] || $('[data-testid="emptyState"]') || problem(), 25000);
       const pr = problem();
       if (pr) return fail(pr);
       if (!first) return fail('SEARCH_TIMEOUT');
       const found = new Map();
       const grab = () => {
-        for (const art of $$('article[data-testid="tweet"]')) {
+        for (const art of tweetArticles()) {
           if (art.querySelector('[data-testid="socialContext"]')) continue; // 转推/置顶
           const a = $$('a[href*="/status/"]', art).find((x) => x.querySelector('time'));
           const m = a?.getAttribute('href').match(/^\/([^/]+)\/status\/(\d+)/);
           if (!m || found.has(m[2])) continue;
-          found.set(m[2], { handle: m[1], tweetId: m[2], text: txt($('[data-testid="tweetText"]', art)).slice(0, 500) });
+          found.set(m[2], { handle: m[1], tweetId: m[2], text: tweetTextOf(art).slice(0, 500) });
         }
       };
       for (let i = 0; i <= maxScrolls; i++) {
@@ -193,16 +230,41 @@
       return { ok: true, users: [...found.values()].slice(0, limit) };
     },
 
+    // 诊断用：导出页面结构（标签、role、aria-label、data-testid、可编辑、链接、按钮文字），不含 cookie/存储
+    async dumpDom(maxLines = 2000) {
+      const out = [];
+      const KEEP = ['button', 'a', 'input', 'textarea', 'article', 'header', 'main', 'nav', 'form', 'time', 'section', 'aside'];
+      const walk = (el, depth) => {
+        if (out.length >= maxLines) return;
+        const tag = el.tagName.toLowerCase();
+        if (['script', 'style', 'svg', 'noscript', 'link', 'meta', 'img', 'video'].includes(tag)) return;
+        const attrs = [];
+        for (const a of ['role', 'aria-label', 'data-testid', 'contenteditable', 'href', 'aria-disabled', 'disabled', 'lang']) {
+          const v = el.getAttribute(a);
+          if (v != null) attrs.push(`${a}="${String(v).slice(0, 60)}"`);
+        }
+        const own = [...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent.trim()).filter(Boolean).join(' ').slice(0, 40);
+        const show = attrs.length || own || KEEP.includes(tag);
+        if (show) out.push(`${'  '.repeat(Math.min(depth, 40))}<${tag}${attrs.length ? ' ' + attrs.join(' ') : ''}>${own ? ' ' + own : ''}`);
+        for (const c of el.children) walk(c, show ? depth + 1 : depth);
+      };
+      walk(document.body, 0);
+      return { ok: true, url: location.href, lines: out.length, dump: out.join('\n') };
+    },
+
     async like(tweetId) {
       const art = await waitFor(() => articleFor(tweetId) || problem(), 20000);
       const pr = problem();
       if (pr) return fail(pr);
       if (!art) return fail('TWEET_NOT_FOUND');
-      if ($('[data-testid="unlike"]', art)) return { ok: true, liked: false, alreadyLiked: true };
-      const btn = $('[data-testid="like"]', art);
-      if (!btn) return fail('LIKE_BUTTON_NOT_FOUND');
-      await click(btn);
-      const ok = await waitFor(() => articleFor(tweetId)?.querySelector('[data-testid="unlike"]'), 6000);
+      const st = likeState(art);
+      if (!st) return fail('LIKE_BUTTON_NOT_FOUND');
+      if (st.liked) return { ok: true, liked: false, alreadyLiked: true };
+      await click(st.btn);
+      const ok = await waitFor(() => {
+        const a = articleFor(tweetId);
+        return a && likeState(a)?.liked;
+      }, 6000);
       const lim = limitHit();
       if (lim) return fail('RATE_LIMITED', lim);
       return ok ? { ok: true, liked: true } : fail('LIKE_NOT_CONFIRMED', toast());
@@ -212,7 +274,7 @@
       await waitFor(() => articleFor(tweetId) || problem(), 20000);
       const pr = problem();
       if (pr) return fail(pr);
-      const box = await waitFor(() => $('[data-testid="tweetTextarea_0"]'), 15000);
+      const box = await waitFor(() => $('[data-testid="tweetTextarea_0"]') || editor(), 15000);
       if (!box) return fail('REPLY_BOX_NOT_FOUND', '可能对方限制了回复');
       box.scrollIntoView({ block: 'center' });
       box.click();
@@ -220,7 +282,7 @@
       const ed = editor();
       if (!ed || !(await insertText(ed, text))) return fail('TEXT_INSERT_FAILED');
       await sleep(rand(1000, 2500));
-      const btn = await waitFor(() => enabledBtn('[data-testid="tweetButtonInline"]'), 6000);
+      const btn = await waitFor(() => enabledBtn('[data-testid="tweetButtonInline"]') || actionBtn(ed, REPLY_WORDS), 6000);
       if (!btn) return fail('REPLY_BUTTON_DISABLED');
       await click(btn);
       const done = await waitFor(() => {
@@ -235,22 +297,29 @@
     async follow(handle) {
       const h = handle.toLowerCase();
       const find = () => {
-        const col = $('[data-testid="primaryColumn"]') || document;
+        const col = $('[data-testid="primaryColumn"]') || $('main') || document;
         const btns = $$('[data-testid$="-follow"],[data-testid$="-unfollow"],[data-testid$="-cancel"]', col);
         return (
           btns.find((b) => (b.getAttribute('aria-label') || '').toLowerCase().includes('@' + h)) ||
           $$('[data-testid="placementTracking"] [data-testid$="-follow"],[data-testid="placementTracking"] [data-testid$="-unfollow"]', col)[0] ||
+          // 新界面：aria-label 里带 @对方handle 的关注按钮（只认带 @handle 的，避免点到「推荐关注」）
+          $$('button,[role="button"]', col).find((b) => (b.getAttribute('aria-label') || '').toLowerCase().includes('@' + h) && FOLLOW_RE.test(b.getAttribute('aria-label') + ' ' + txt(b))) ||
           null
         );
       };
+      // 已关注 / 已申请的状态：旧 testid 或按文字判断
+      const isFollowing = (b) => /-(unfollow|cancel)$/.test(b.getAttribute('data-testid') || '') || FOLLOWING_RE.test((b.getAttribute('aria-label') || '') + ' ' + txt(b));
       const btn = await waitFor(() => find() || problem() || ($('[data-testid="emptyState"]') ? 'EMPTY' : null), 20000);
       const pr = problem();
       if (pr) return fail(pr);
       if (!btn) return fail('FOLLOW_BUTTON_NOT_FOUND');
       if (btn === 'EMPTY') return fail('USER_NOT_FOUND');
-      if (/-(unfollow|cancel)$/.test(btn.getAttribute('data-testid'))) return { ok: true, followed: false, alreadyFollowing: true };
+      if (isFollowing(btn)) return { ok: true, followed: false, alreadyFollowing: true };
       await click(btn);
-      const ok = await waitFor(() => /-(unfollow|cancel)$/.test(find()?.getAttribute('data-testid') || ''), 8000);
+      const ok = await waitFor(() => {
+        const b = find();
+        return b && isFollowing(b);
+      }, 8000);
       const lim = limitHit();
       if (lim) return fail('RATE_LIMITED', lim);
       return ok ? { ok: true, followed: true } : fail('FOLLOW_NOT_CONFIRMED', toast());
@@ -267,7 +336,7 @@
       ed.click();
       if (!(await insertText(ed, text))) return fail('TEXT_INSERT_FAILED');
       await sleep(rand(1000, 2500));
-      const btn = await waitFor(() => enabledBtn('[data-testid="tweetButton"]') || enabledBtn('[data-testid="tweetButtonInline"]'), 6000);
+      const btn = await waitFor(() => enabledBtn('[data-testid="tweetButton"]') || enabledBtn('[data-testid="tweetButtonInline"]') || actionBtn(ed, POST_WORDS), 6000);
       if (!btn) return fail('POST_BUTTON_DISABLED', '可能超出字数限制');
       await click(btn);
       const done = await waitFor(() => {

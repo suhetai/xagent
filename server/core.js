@@ -297,7 +297,7 @@ export function agentCheck(body) {
   if (acct) acct.lastSeen = now;
   const g = body.agentId && store.data.agents[body.agentId];
   if (g) g.lastSeen = now;
-  return { abort: !t || t.status !== 'running' || !acct || !acct.enabled };
+  return { abort: !t || t.status !== 'running' || !acct || (!acct.enabled && t.type !== 'dump') };
 }
 
 // ---------- 周期调度 ----------
@@ -403,6 +403,13 @@ function prune() {
 }
 
 // ---------- 插件接口 ----------
+export function createDump(handle, url) {
+  const t = addTask(handle, 'dump', { url, maxLines: 2500 }, Date.now(), { priority: 9 });
+  log('info', `诊断：导出页面结构 ${url}`, handle);
+  store.save();
+  return t;
+}
+
 export function requestReload() {
   const agents = Object.values(store.data.agents);
   for (const g of agents) g.reloadPending = true;
@@ -459,8 +466,18 @@ function nextTaskFor(handle) {
   const d = store.data;
   const now = Date.now();
   const acct = d.accounts[handle];
-  if (!acct || !acct.enabled || isPaused(acct) || !inActiveHours(acct)) return null;
+  if (!acct) return null;
   if (d.tasks.some((t) => t.account === handle && t.status === 'running')) return null;
+  // 诊断任务（导出页面结构）不受停用/暂停/活跃时段限制，只读不操作
+  const dump = d.tasks.find((t) => t.account === handle && t.type === 'dump' && t.status === 'queued');
+  if (dump) {
+    dump.status = 'running';
+    dump.startedAt = now;
+    dump.attempts++;
+    store.save();
+    return dump;
+  }
+  if (!acct.enabled || isPaused(acct) || !inActiveHours(acct)) return null;
   const cands = d.tasks
     .filter((t) => t.account === handle && t.status === 'queued' && t.notBefore <= now)
     .sort((a, b) => (b.priority || 0) - (a.priority || 0) || a.notBefore - b.notBefore); // 回关优先

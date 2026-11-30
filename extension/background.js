@@ -267,6 +267,14 @@ async function execTask(tabId, t, guard, ctx) {
     return r.ok ? { ok: true, data: { tweets: r.tweets } } : r;
   }
 
+  if (t.type === 'dump') {
+    // 诊断：打开指定页面，等它渲染好，导出页面结构给服务端分析
+    await go(p.url || 'https://x.com/home');
+    await wait(4000);
+    const r = await page(tabId, 'dumpDom', p.maxLines || 2000);
+    return r.ok ? { ok: true, data: { url: r.url, lines: r.lines, dump: r.dump } } : r;
+  }
+
   if (t.type === 'followers') {
     await go(`https://x.com/${encodeURIComponent(p.handle)}/followers`);
     const r = await page(tabId, 'collectFollowers', p.limit || 20, 6);

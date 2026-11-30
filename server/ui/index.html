@@ -213,7 +213,7 @@ const STATUS = {
   expired: ['过期', ''], cancelled: ['取消', ''], skipped: ['跳过', ''], sending: ['发送中', 'y'],
 };
 const tag = (st) => { const [t, c] = STATUS[st] || [st, '']; return `<span class="tag ${c}">${t}</span>`; };
-const TYPE = { search: '搜索', engage: '互动', post: '发帖' };
+const TYPE = { search: '搜索', engage: '互动', post: '发帖', followers: '读粉丝', dump: '诊断' };
 
 // 规则卡片里每个账号一行：先看账号现在能不能跑（停用/暂停/离线/非活跃时段），再显示下一轮和上次结果（带发生时间）
 function ruleRow(r, h) {

@@ -138,6 +138,24 @@ try {
     if (sub === 'run') await api('POST', `/api/rules/${arg}/run`);
     else await api('PATCH', `/api/rules/${arg}`, { enabled: sub === 'on' });
     console.log('ok');
+  } else if (cmd === 'dump') {
+    // 诊断：node cli.js dump --account h --url https://x.com/compose/post  → 等插件导出页面结构，存到 /tmp
+    const t = await api('POST', '/api/debug/dump', { account: opt.account, url: opt.url || 'https://x.com/home' });
+    process.stdout.write(`已下发 ${t.id}，等待插件执行`);
+    for (let i = 0; i < 60; i++) {
+      await new Promise((r) => setTimeout(r, 5000));
+      const r = await api('GET', `/api/debug/dump/${t.id}`);
+      if (!['queued', 'running'].includes(r.status)) {
+        console.log();
+        if (!r.result?.dump) throw new Error(`诊断失败：${r.status} ${r.error}`);
+        const f = `/tmp/xagent-dump-${opt.account}-${t.id}.txt`;
+        fs.writeFileSync(f, `URL: ${r.result.url}\n\n${r.result.dump}`);
+        console.log(`完成：${r.result.lines} 行 → ${f}`);
+        break;
+      }
+      process.stdout.write('.');
+      if (i === 59) console.log('\n超时（插件不在线？）');
+    }
   } else if (cmd === 'stop') {
     const r = await api('POST', '/api/stop', { account: opt.account || null });
     console.log(`已停用 ${r.accounts} 个账号，取消 ${r.cancelled} 个任务`);
