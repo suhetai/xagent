@@ -20,6 +20,11 @@ chrome.runtime.onInstalled.addListener(async () => {
 });
 chrome.runtime.onStartup.addListener(setup);
 chrome.alarms.onAlarm.addListener((a) => a.name === 'poll' && cycle());
+// 每次 service worker 启动都确认轮询闹钟还在：插件重载后版本没变时 onInstalled 不一定触发，
+// 闹钟丢了插件就再也不轮询（表现为一直停在「正在重载」）
+chrome.alarms.get('poll').then((a) => {
+  if (!a) setup();
+});
 chrome.runtime.onMessage.addListener((m, _s, reply) => {
   if (m?.type === 'pollNow') {
     chrome.storage.session.remove('handleCache').then(() => cycle()).then(() => reply({ ok: true }));
