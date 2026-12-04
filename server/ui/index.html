@@ -5,45 +5,83 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>XAgent 控制台</title>
 <style>
-  :root { --b: #1d9bf0; --g: #00a36c; --r: #e0245e; --y: #d48806; --mut: #6b7280; --bd: #e5e7eb; --bg: #f7f9fa; }
+  /* 风格参考 Jelly-Bot-Teammates：白底、象牙卡、黑药丸按钮，彩色只出现在果冻头像上 */
+  :root {
+    --bg: #ffffff; --card: #f9f8f5; --fg: #0a0a0a; --mut: #7d8187; --bd: #d5d9e2; --s2: #f1f2f6;
+    --g: #21c45d; --r: #ef4343; --y: #e7b008; --b: #2da0f5;
+    --shadow-pill: 0 0 0 .5px rgba(10,10,10,.07), 0 1px 2px rgba(0,0,0,.06), 0 3px 10px rgba(0,0,0,.05);
+    --shadow-win: 0 16px 48px -8px rgba(0,0,0,.22);
+  }
   * { box-sizing: border-box; }
-  body { margin: 0; font: 14px/1.5 -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif; color: #111; background: var(--bg); }
-  header { display: flex; align-items: center; gap: 16px; padding: 10px 20px; background: #fff; border-bottom: 1px solid var(--bd); position: sticky; top: 0; z-index: 5; }
-  header h1 { font-size: 18px; margin: 0; }
-  nav button { border: 0; background: none; padding: 6px 12px; border-radius: 16px; cursor: pointer; font-size: 14px; color: #333; }
-  nav button.on { background: #e8f5fe; color: var(--b); font-weight: 600; }
-  #conn { margin-left: auto; color: var(--mut); font-size: 12px; }
-  main { padding: 16px 20px; max-width: 1300px; }
+  body { margin: 0; font: 14px/1.6 system-ui, -apple-system, "Segoe UI", "Helvetica Neue", "PingFang SC", "Microsoft YaHei", Arial, sans-serif; color: var(--fg); background: var(--bg); -webkit-font-smoothing: antialiased; }
+  header { display: flex; align-items: center; gap: 18px; height: 64px; padding: 0 28px; background: rgba(255,255,255,.85); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); border-bottom: 1px solid rgba(10,10,10,.06); position: sticky; top: 0; z-index: 5; }
+  header h1 { display: flex; align-items: center; gap: 8px; font-size: 18px; font-weight: 600; letter-spacing: -.3px; margin: 0; }
+  header h1 .blob { width: 28px; height: 28px; color: var(--fg); animation: blink-bob 5s ease-in-out infinite; }
+  nav { display: flex; gap: 2px; }
+  nav button { border: 0; background: none; padding: 7px 14px; border-radius: 9999px; cursor: pointer; font: 500 14px/1 inherit; color: var(--mut); transition: color .14s, background .14s; }
+  nav button:hover { color: var(--fg); }
+  nav button.on { background: var(--fg); color: #fff; }
+  #conn { margin-left: auto; color: var(--mut); font-size: 12px; display: flex; align-items: center; gap: 6px; }
+  #conn::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--g); box-shadow: 0 0 0 3px rgba(33,196,93,.15); }
+  main { padding: 32px 28px 64px; max-width: 1280px; margin: 0 auto; }
   section[hidden] { display: none; }
-  .card { background: #fff; border: 1px solid var(--bd); border-radius: 8px; padding: 14px 16px; margin-bottom: 12px; }
-  table { width: 100%; border-collapse: collapse; background: #fff; }
-  th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--bd); vertical-align: top; font-size: 13px; }
-  th { color: var(--mut); font-weight: 500; background: #fafafa; }
-  .btn { display: inline-block; border: 1px solid var(--b); background: var(--b); color: #fff; padding: 3px 10px; border-radius: 4px; cursor: pointer; font-size: 13px; }
-  .btn.ghost { background: #fff; color: var(--b); }
-  .btn.red { border-color: var(--r); background: #fff; color: var(--r); }
-  .btn + .btn { margin-left: 4px; }
-  .tag { display: inline-block; padding: 0 7px; border-radius: 10px; font-size: 12px; background: #eee; color: #444; white-space: nowrap; }
-  .tag.g { background: #e6f6ef; color: var(--g); } .tag.r { background: #fde8ef; color: var(--r); } .tag.y { background: #fff4e0; color: var(--y); } .tag.b { background: #e8f5fe; color: var(--b); }
+  h3 { font-size: 20px; font-weight: 500; letter-spacing: -.2px; margin: 28px 0 12px; }
+  .card { background: var(--card); border: 0; border-radius: 24px; padding: 24px 28px; margin-bottom: 16px; }
+  table { width: 100%; border-collapse: separate; border-spacing: 0; background: var(--card); border-radius: 20px; overflow: hidden; }
+  th, td { text-align: left; padding: 12px 14px; border-bottom: 1px solid rgba(10,10,10,.06); vertical-align: top; font-size: 13px; }
+  tr:last-child td { border-bottom: 0; }
+  tbody tr, table tr { transition: background .14s; }
+  table tr:hover td { background: rgba(255,255,255,.6); }
+  th { color: var(--mut); font-weight: 500; font-size: 12px; background: transparent; }
+  .card table { background: #fff; }
+  .btn { display: inline-flex; align-items: center; border: 0; background: var(--fg); color: #fff; padding: 7px 14px; border-radius: 9999px; cursor: pointer; font: 500 13px/1.2 inherit; letter-spacing: -.08px; white-space: nowrap; transition: background .14s, transform .14s; }
+  .btn:hover { background: #1c1e22; }
+  .btn:active { transform: scale(.97); }
+  .btn.ghost { background: var(--s2); color: var(--fg); }
+  .btn.ghost:hover { background: var(--bd); }
+  .btn.red { background: #fff; color: var(--r); box-shadow: inset 0 0 0 1px rgba(239,67,67,.35); }
+  .btn.red:hover { background: rgba(239,67,67,.08); }
+  .btn + .btn { margin-left: 6px; }
+  .tag { display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px; border-radius: 9999px; font-size: 12px; font-weight: 500; background: var(--s2); color: var(--mut); white-space: nowrap; }
+  .tag::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; opacity: .8; }
+  .tag.g { background: rgba(33,196,93,.12); color: #16a34a; } .tag.r { background: rgba(239,67,67,.12); color: var(--r); }
+  .tag.y { background: rgba(231,176,8,.14); color: #b58900; } .tag.b { background: rgba(45,160,245,.12); color: #1d84d6; }
   .mut { color: var(--mut); font-size: 12px; }
   .pre { white-space: pre-wrap; word-break: break-word; max-width: 560px; }
-  .grid { display: grid; grid-template-columns: 140px 1fr; gap: 8px 12px; align-items: center; }
-  .grid label { color: #444; text-align: right; }
-  input[type=text], input[type=number], input[type=datetime-local], select, textarea { padding: 5px 7px; border: 1px solid #cbd5e1; border-radius: 4px; font: inherit; }
-  input[type=number] { width: 80px; }
-  textarea { width: 100%; min-height: 90px; resize: vertical; }
-  dialog { border: 0; border-radius: 10px; padding: 20px 24px; width: 640px; max-width: 95vw; box-shadow: 0 10px 40px rgba(0,0,0,.2); }
+  .grid { display: grid; grid-template-columns: 150px 1fr; gap: 12px 16px; align-items: center; }
+  .grid label { color: var(--mut); text-align: right; font-size: 13px; }
+  input[type=text], input[type=password], input[type=number], input[type=datetime-local], select, textarea { padding: 8px 14px; border: 1px solid var(--bd); border-radius: 9999px; font: inherit; background: #fff; color: var(--fg); box-shadow: var(--shadow-pill); outline: none; transition: box-shadow .14s; }
+  input:focus, select:focus, textarea:focus { box-shadow: 0 0 0 2px var(--fg); }
+  textarea { width: 100%; min-height: 96px; resize: vertical; border-radius: 16px; }
+  input[type=number] { width: 88px; }
+  input[type=checkbox], input[type=radio] { accent-color: var(--fg); }
+  dialog { border: 0; border-radius: 24px; padding: 28px 32px; width: 680px; max-width: 95vw; box-shadow: var(--shadow-win); }
+  dialog::backdrop { background: rgba(10,10,10,.25); backdrop-filter: blur(2px); }
   dialog h3 { margin-top: 0; }
-  dialog .foot { margin-top: 16px; text-align: right; }
-  .warn { background: #fff8e6; border: 1px solid #f5d48a; padding: 8px 12px; border-radius: 6px; font-size: 13px; margin-bottom: 12px; }
-  .filters { margin: 0 0 10px; }
-  .filters select { margin-right: 14px; }
-  code { background: #f1f5f9; padding: 1px 5px; border-radius: 3px; }
+  dialog .foot { margin-top: 20px; text-align: right; }
+  .warn { background: var(--card); border: 0; border-radius: 16px; padding: 12px 18px; font-size: 13px; color: var(--mut); margin-bottom: 16px; }
+  .filters { margin: 0 0 14px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; color: var(--mut); font-size: 13px; }
+  .filters select { margin-right: 10px; }
+  code { background: var(--s2); padding: 2px 8px; border-radius: 9999px; font: 12px ui-monospace, "SF Mono", Consolas, monospace; }
+  a { color: var(--fg); }
+  /* 果冻头像 */
+  .blob { width: 22px; height: 22px; display: inline-block; vertical-align: middle; flex-shrink: 0; }
+  .who { display: inline-flex; align-items: center; gap: 8px; }
+  .who .blob { animation: wobble 3.2s ease-in-out infinite; }
+  tr:hover .who .blob { animation-duration: 1.2s; }
+  @keyframes wobble { 0%,100% { transform: rotate(-5deg); } 50% { transform: rotate(6deg); } }
+  @keyframes blink-bob { 0%,100% { transform: rotate(-4deg); } 50% { transform: rotate(5deg) translateY(-2px); } }
+  @media (prefers-reduced-motion: reduce) { .blob, header h1 .blob { animation: none !important; } }
 </style>
 </head>
 <body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+  <symbol id="b-round" viewBox="0 0 100 100"><path fill="currentColor" d="M50 7C73 3 93 22 93 48 93 75 77 93 51 93 25 93 7 76 7 50 7 25 27 11 50 7Z"/><g fill="var(--eye,#fff)" transform="rotate(16 50 36)"><rect x="37" y="20" width="8.5" height="19" rx="4.25"/><rect x="54" y="22" width="8.5" height="19" rx="4.25"/></g></symbol>
+  <symbol id="b-square" viewBox="0 0 100 100"><path fill="currentColor" d="M32 10 70 6Q88 4 90 22L94 60Q96 78 78 82L40 92Q22 96 18 78L10 38Q6 20 24 14Z"/><g fill="var(--eye,#fff)" transform="rotate(14 52 34)"><rect x="40" y="18" width="8.5" height="19" rx="4.25"/><rect x="57" y="20" width="8.5" height="19" rx="4.25"/></g></symbol>
+  <symbol id="b-clover" viewBox="0 0 100 100"><g fill="currentColor"><circle cx="34" cy="38" r="26"/><circle cx="68" cy="36" r="24"/><circle cx="52" cy="68" r="26"/></g><g fill="var(--eye,#fff)" transform="rotate(16 52 38)"><rect x="40" y="22" width="8.5" height="19" rx="4.25"/><rect x="57" y="24" width="8.5" height="19" rx="4.25"/></g></symbol>
+</defs></svg>
 <header>
-  <h1>XAgent</h1>
+  <h1><svg class="blob"><use href="#b-round"/></svg>XAgent</h1>
   <nav>
     <button data-tab="accounts" class="on">账号</button>
     <button data-tab="rules">互动规则</button>
@@ -220,6 +258,14 @@ const rel = (ts) => {
 // X 字数：CJK/emoji 按 2 计，普通账号 280，蓝 V 长文 25000
 const weight = (t) => [...t].reduce((n, ch) => n + (/[\u0000-ჿ -‍‐-‟′-‷]/.test(ch) ? 1 : 2), 0);
 
+// 每个账号一个固定颜色+形状的果冻头像（按 handle 算）
+const BOT_COLORS = ['#2cb663', '#6c6ccb', '#8f8deb', '#2da0f5', '#fe733d', '#6dd998', '#fd5c6a', '#f8b956', '#e76cb8', '#936439'];
+const BOT_SHAPES = ['b-round', 'b-square', 'b-clover'];
+function blob(h, size = 22) {
+  let n = 0; for (const c of String(h || '').toLowerCase()) n = (n * 31 + c.charCodeAt(0)) >>> 0;
+  return `<svg class="blob" style="width:${size}px;height:${size}px;color:${BOT_COLORS[n % BOT_COLORS.length]}"><use href="#${BOT_SHAPES[(n >> 4) % BOT_SHAPES.length]}"/></svg>`;
+}
+const who = (h, label) => `<span class="who">${blob(h)}${label}</span>`;
 const STYLES = { daily: '日更打卡', ask: '不懂就问', report: '开奖汇报', congrats: '恭喜飞升', emo: '丧/自嘲', goal: '目标宣言' };
 const STATUS = {
   queued: ['待执行', 'b'], running: ['执行中', 'y'], done: ['完成', 'g'], failed: ['失败', 'r'],
@@ -241,7 +287,7 @@ function ruleRow(r, h) {
     : !st.nextRunAt || st.nextRunAt <= Date.now() ? '到期，马上运行' : rel(st.nextRunAt);
   const at = st.lastResultAt || st.lastRunAt;
   const result = st.lastResult ? `${esc(st.lastResult)}${at ? ` <span style="opacity:.7">（${rel(at)}）</span>` : ''}` : '';
-  return `<tr><td style="width:180px">@${esc(h)}</td><td class="mut">上一轮 ${rel(st.lastRunAt)}</td><td class="mut">下一轮 ${next}</td><td class="mut">${block ? block + ' ' : ''}${result}</td></tr>`;
+  return `<tr><td style="width:200px">${who(h, '@' + esc(h))}</td><td class="mut">上一轮 ${rel(st.lastRunAt)}</td><td class="mut">下一轮 ${next}</td><td class="mut">${block ? block + ' ' : ''}${result}</td></tr>`;
 }
 
 function render() {
@@ -257,14 +303,14 @@ function render() {
     const pp = `<b style="color:${low ? 'var(--r)' : 'inherit'}">${a.queuedPosts} 条</b>${low ? ' <span class="tag r">该补了</span>' : ''}
       <div class="mut">下一条 ${a.nextPostAt ? rel(a.nextPostAt) : '-'} · 排到 ${a.lastScheduledAt ? fmt(a.lastScheduledAt) : '-'}</div>
       <div class="mut">间隔 ${a.autoPost.minGapMin}~${a.autoPost.maxGapMin} 分钟${a.dayToday ? ' · 今天第 ' + a.dayToday + ' 天' : ''}</div>`;
-    return `<tr><td><b>@${esc(a.displayHandle || a.handle)}</b></td><td>${st}</td>
+    return `<tr><td>${who(a.handle, `<b>@${esc(a.displayHandle || a.handle)}</b>`)}</td><td>${st}</td>
       <td>${c.follow}/${l.follow} · ${c.like}/${l.like} · ${c.reply}/${l.reply} · ${c.post}/${l.post}</td>
       <td>${a.activeHours[0]}:00 – ${a.activeHours[1]}:00</td><td>${pp}</td>
       <td>任务 ${a.queuedTasks}</td>
       <td style="white-space:nowrap"><span class="btn ghost" data-act="acc-edit" data-id="${esc(a.handle)}">设置</span><span class="btn ghost" data-act="acc-resched" data-id="${esc(a.handle)}" title="按当前间隔把自动排期的帖子重新排一遍">重排</span>${a.enabled ? `<span class="btn red" data-act="acc-stop" data-id="${esc(a.handle)}">停止</span>` : `<span class="btn ghost" data-act="acc-start" data-id="${esc(a.handle)}">启用</span>`}${a.paused ? `<span class="btn ghost" data-act="acc-resume" data-id="${esc(a.handle)}">解除暂停</span>` : ''}<span class="btn red" data-act="acc-del" data-id="${esc(a.handle)}">删除</span></td></tr>`;
   }).join('')}</table>` : '<p class="mut">还没有账号接入。</p>';
 
-  $('#agents').innerHTML = S.agents.length ? `<table><tr><th>Agent</th><th>X 账号</th><th>状态</th><th>版本</th></tr>${S.agents.map((g) => `<tr><td class="mut">${esc(g.agentId.slice(0, 8))}</td><td>${g.handle ? '@' + esc(g.handle) : '-'}</td><td>${g.online ? '<span class="tag g">在线</span>' : '<span class="tag">离线</span>'} ${g.problem ? `<span class="tag r">${esc(g.problem)}</span>` : ''}${g.env?.windowState === 'minimized' ? ' <span class="tag y" title="最小化的窗口会被 Chrome 限速甚至冻结，容易掉线">窗口最小化</span>' : ''}${g.env?.windowState !== 'minimized' && g.env?.tabActive === false ? ' <span class="tag y" title="X 标签不是窗口当前显示的标签，会被 Chrome 当后台页限速；用防限速方式启动 Chrome 可避免">X 标签在后台</span>' : ''}${g.env?.tabFrozen ? ' <span class="tag r">标签被冻结</span>' : ''}${g.offlineCount ? ` <span class="mut">掉线 ${g.offlineCount} 次</span>` : ''} <span class="mut">${rel(g.lastSeen)}</span></td><td>${g.version === S.extVersion ? `<span class="mut">${esc(g.version)}</span>` : `<span class="tag r">${esc(g.version || '?')}，最新 ${esc(S.extVersion)}</span>`}</td></tr>`).join('')}</table>` : '<p class="mut">没有插件连接过。</p>';
+  $('#agents').innerHTML = S.agents.length ? `<table><tr><th>Agent</th><th>X 账号</th><th>状态</th><th>版本</th></tr>${S.agents.map((g) => `<tr><td class="mut">${esc(g.agentId.slice(0, 8))}</td><td>${g.handle ? who(g.handle, '@' + esc(g.handle)) : '-'}</td><td>${g.online ? '<span class="tag g">在线</span>' : '<span class="tag">离线</span>'} ${g.problem ? `<span class="tag r">${esc(g.problem)}</span>` : ''}${g.env?.windowState === 'minimized' ? ' <span class="tag y" title="最小化的窗口会被 Chrome 限速甚至冻结，容易掉线">窗口最小化</span>' : ''}${g.env?.windowState !== 'minimized' && g.env?.tabActive === false ? ' <span class="tag y" title="X 标签不是窗口当前显示的标签，会被 Chrome 当后台页限速；用防限速方式启动 Chrome 可避免">X 标签在后台</span>' : ''}${g.env?.tabFrozen ? ' <span class="tag r">标签被冻结</span>' : ''}${g.offlineCount ? ` <span class="mut">掉线 ${g.offlineCount} 次</span>` : ''} <span class="mut">${rel(g.lastSeen)}</span></td><td>${g.version === S.extVersion ? `<span class="mut">${esc(g.version)}</span>` : `<span class="tag r">${esc(g.version || '?')}，最新 ${esc(S.extVersion)}</span>`}</td></tr>`).join('')}</table>` : '<p class="mut">没有插件连接过。</p>';
 
   // 账号下拉
   document.querySelectorAll('.acct-select').forEach((sel) => {
@@ -290,7 +336,7 @@ function render() {
   const posts = S.posts.filter((p) => (!f || p.status === f) && (!fa || p.account === fa));
   $('#posts').innerHTML = posts.length ? `<table><tr><th>状态</th><th>账号</th><th>内容</th><th>时间</th><th></th></tr>${posts.map((p) => `<tr>
     <td>${tag(p.status)}${p.error ? `<div class="mut" style="color:var(--r)">${esc(p.error)}</div>` : ''}</td>
-    <td>@${esc(p.account)}</td>
+    <td>${who(e.account, '@' + esc(e.account))}</td>
     <td class="pre">${esc(p.preview ?? p.text)}${p.topicText || p.style ? `<div class="mut" style="margin-top:4px">${p.style ? `<span class="tag b">${esc(STYLES[p.style] || p.style)}</span> ` : ''}${p.topicText ? '话题：' + esc(p.topicText) : ''}</div>` : ''}</td>
     <td class="mut" style="white-space:nowrap">${p.status === 'done' ? '发于 ' + fmt(p.postedAt) + (p.url ? `<br><a href="${esc(p.url)}" target="_blank">查看</a>` : '') : p.scheduleAt ? (p.autoSchedule ? '自动排期 ' : '定时 ') + fmt(p.scheduleAt) + '<br>' + rel(p.scheduleAt) : '排队中'}<br>来源 ${esc(p.source)}</td>
     <td style="white-space:nowrap">${['queued', 'failed'].includes(p.status) ? `<span class="btn ghost" data-act="post-edit" data-id="${p.id}">改</span><span class="btn ghost" data-act="post-time" data-id="${p.id}">改时间</span>` : ''}${p.status === 'failed' ? `<span class="btn ghost" data-act="post-retry" data-id="${p.id}">重试</span>` : ''}${p.status !== 'sending' ? `<span class="btn red" data-act="post-del" data-id="${p.id}">删</span>` : ''}</td>
@@ -319,7 +365,7 @@ function render() {
     const desc = t.type === 'search' ? `搜索 ${esc(p.query)}${t.result ? ` → ${t.result.count} 条` : ''}`
       : t.type === 'post' ? esc((p.text || '').slice(0, 60))
       : `@${esc(p.handle)} ${[p.doFollow && '关注', p.doLike && '点赞', p.replyText ? '评论「' + esc(p.replyText) + '」' : p.replyAI ? 'AI 评论生成中…' : p.replyError ? '<span class="mut">（评论已放弃：' + esc(p.replyError) + '）</span>' : ''].filter(Boolean).join('+')}`;
-    return `<tr><td class="mut" style="white-space:nowrap">${t.status === 'queued' ? '计划 ' + fmt(t.notBefore) + '<br>' + rel(t.notBefore) : fmt(t.doneAt || t.startedAt)}</td><td>@${esc(t.account)}</td><td>${TYPE[t.type] || t.type}</td><td>${desc}${t.error ? `<div class="mut" style="color:var(--r)">${esc(t.error)}</div>` : ''}</td><td>${tag(t.status)}</td><td>${t.status === 'queued' ? `<span class="btn red" data-act="task-cancel" data-id="${t.id}" style="white-space:nowrap">取消</span>` : t.status === 'running' ? `<span class="btn red" data-act="task-cancel" data-id="${t.id}" style="white-space:nowrap">停止</span>` : ''}</td></tr>`;
+    return `<tr><td class="mut" style="white-space:nowrap">${t.status === 'queued' ? '计划 ' + fmt(t.notBefore) + '<br>' + rel(t.notBefore) : fmt(t.doneAt || t.startedAt)}</td><td>${who(e.account, '@' + esc(e.account))}</td><td>${TYPE[t.type] || t.type}</td><td>${desc}${t.error ? `<div class="mut" style="color:var(--r)">${esc(t.error)}</div>` : ''}</td><td>${tag(t.status)}</td><td>${t.status === 'queued' ? `<span class="btn red" data-act="task-cancel" data-id="${t.id}" style="white-space:nowrap">取消</span>` : t.status === 'running' ? `<span class="btn red" data-act="task-cancel" data-id="${t.id}" style="white-space:nowrap">停止</span>` : ''}</td></tr>`;
   }).join('')}</table>`;
 
   // 日志
