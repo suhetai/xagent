@@ -458,6 +458,10 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-frame-options': 'DENY' });
       return res.end(html);
     }
+    if (req.method === 'GET' && url.pathname === '/favicon.svg') {
+      res.writeHead(200, { 'content-type': 'image/svg+xml', 'cache-control': 'max-age=86400' });
+      return res.end(fs.readFileSync(path.join(import.meta.dirname, 'ui', 'favicon.svg')));
+    }
     if (!url.pathname.startsWith('/api/')) throw new HttpError(404, 'not found');
     if (!safeEqual(req.headers['x-token'] || '', store.data.config.token)) throw new HttpError(401, 'bad token');
 
