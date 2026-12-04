@@ -22,6 +22,7 @@
   nav button:hover { color: var(--fg); }
   nav button.on { background: var(--fg); color: #fff; }
   #conn { margin-left: auto; color: var(--mut); font-size: 12px; display: flex; align-items: center; gap: 6px; }
+  #conn.bad::before { background: var(--r); box-shadow: 0 0 0 3px rgba(239,67,67,.15); }
   #conn::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--g); box-shadow: 0 0 0 3px rgba(33,196,93,.15); }
   main { padding: 32px 28px 64px; max-width: 1280px; margin: 0 auto; }
   section[hidden] { display: none; }
@@ -47,7 +48,8 @@
   .tag.g { background: rgba(33,196,93,.12); color: #16a34a; } .tag.r { background: rgba(239,67,67,.12); color: var(--r); }
   .tag.y { background: rgba(231,176,8,.14); color: #b58900; } .tag.b { background: rgba(45,160,245,.12); color: #1d84d6; }
   .mut { color: var(--mut); font-size: 12px; }
-  .pre { white-space: pre-wrap; word-break: break-word; max-width: 560px; }
+  .pre { white-space: pre-wrap; word-break: break-word; max-width: 560px; line-height: 1.7; }
+  .grid select, .grid input[type=text] { max-width: 420px; }
   .grid { display: grid; grid-template-columns: 150px 1fr; gap: 12px 16px; align-items: center; }
   .grid label { color: var(--mut); text-align: right; font-size: 13px; }
   input[type=text], input[type=password], input[type=number], input[type=datetime-local], select, textarea { padding: 8px 14px; border: 1px solid var(--bd); border-radius: 9999px; font: inherit; background: #fff; color: var(--fg); box-shadow: var(--shadow-pill); outline: none; transition: box-shadow .14s; }
@@ -58,7 +60,8 @@
   dialog { border: 0; border-radius: 24px; padding: 28px 32px; width: 680px; max-width: 95vw; box-shadow: var(--shadow-win); }
   dialog::backdrop { background: rgba(10,10,10,.25); backdrop-filter: blur(2px); }
   dialog h3 { margin-top: 0; }
-  dialog .foot { margin-top: 20px; text-align: right; }
+  dialog { max-height: 90vh; overflow-y: auto; }
+  dialog .foot { position: sticky; bottom: -28px; margin: 20px -32px -28px; padding: 14px 32px 20px; text-align: right; background: linear-gradient(rgba(255,255,255,0), #fff 30%); }
   .warn { background: var(--card); border: 0; border-radius: 16px; padding: 12px 18px; font-size: 13px; color: var(--mut); margin-bottom: 16px; }
   .filters { margin: 0 0 14px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; color: var(--mut); font-size: 13px; }
   .filters select { margin-right: 10px; }
@@ -262,8 +265,9 @@ const weight = (t) => [...t].reduce((n, ch) => n + (/[\u0000-ჿ -‍‐-‟�
 const BOT_COLORS = ['#2cb663', '#6c6ccb', '#8f8deb', '#2da0f5', '#fe733d', '#6dd998', '#fd5c6a', '#f8b956', '#e76cb8', '#936439'];
 const BOT_SHAPES = ['b-round', 'b-square', 'b-clover'];
 function blob(h, size = 22) {
-  let n = 0; for (const c of String(h || '').toLowerCase()) n = (n * 31 + c.charCodeAt(0)) >>> 0;
-  return `<svg class="blob" style="width:${size}px;height:${size}px;color:${BOT_COLORS[n % BOT_COLORS.length]}"><use href="#${BOT_SHAPES[(n >> 4) % BOT_SHAPES.length]}"/></svg>`;
+  let n = 2166136261; // FNV-1a
+  for (const c of String(h || '').toLowerCase()) n = Math.imul(n ^ c.charCodeAt(0), 16777619) >>> 0;
+  return `<svg class="blob" style="width:${size}px;height:${size}px;color:${BOT_COLORS[Math.floor(n / 11) % BOT_COLORS.length]}"><use href="#${BOT_SHAPES[Math.floor(n / 5) % BOT_SHAPES.length]}"/></svg>`;
 }
 const who = (h, label) => `<span class="who">${blob(h)}${label}</span>`;
 const STYLES = { daily: '日更打卡', ask: '不懂就问', report: '开奖汇报', congrats: '恭喜飞升', emo: '丧/自嘲', goal: '目标宣言' };
@@ -336,8 +340,8 @@ function render() {
   const posts = S.posts.filter((p) => (!f || p.status === f) && (!fa || p.account === fa));
   $('#posts').innerHTML = posts.length ? `<table><tr><th>状态</th><th>账号</th><th>内容</th><th>时间</th><th></th></tr>${posts.map((p) => `<tr>
     <td>${tag(p.status)}${p.error ? `<div class="mut" style="color:var(--r)">${esc(p.error)}</div>` : ''}</td>
-    <td>${who(e.account, '@' + esc(e.account))}</td>
-    <td class="pre">${esc(p.preview ?? p.text)}${p.topicText || p.style ? `<div class="mut" style="margin-top:4px">${p.style ? `<span class="tag b">${esc(STYLES[p.style] || p.style)}</span> ` : ''}${p.topicText ? '话题：' + esc(p.topicText) : ''}</div>` : ''}</td>
+    <td>${who(p.account, '@' + esc(p.account))}</td>
+    <td class="pre">${esc(String(p.preview ?? p.text).replace(/\n\s*\n/g, '\n'))}${p.topicText || p.style ? `<div class="mut" style="margin-top:4px">${p.style ? `<span class="tag b">${esc(STYLES[p.style] || p.style)}</span> ` : ''}${p.topicText ? '话题：' + esc(p.topicText) : ''}</div>` : ''}</td>
     <td class="mut" style="white-space:nowrap">${p.status === 'done' ? '发于 ' + fmt(p.postedAt) + (p.url ? `<br><a href="${esc(p.url)}" target="_blank">查看</a>` : '') : p.scheduleAt ? (p.autoSchedule ? '自动排期 ' : '定时 ') + fmt(p.scheduleAt) + '<br>' + rel(p.scheduleAt) : '排队中'}<br>来源 ${esc(p.source)}</td>
     <td style="white-space:nowrap">${['queued', 'failed'].includes(p.status) ? `<span class="btn ghost" data-act="post-edit" data-id="${p.id}">改</span><span class="btn ghost" data-act="post-time" data-id="${p.id}">改时间</span>` : ''}${p.status === 'failed' ? `<span class="btn ghost" data-act="post-retry" data-id="${p.id}">重试</span>` : ''}${p.status !== 'sending' ? `<span class="btn red" data-act="post-del" data-id="${p.id}">删</span>` : ''}</td>
   </tr>`).join('')}</table>` : '<p class="mut">没有帖子。</p>';
@@ -365,7 +369,7 @@ function render() {
     const desc = t.type === 'search' ? `搜索 ${esc(p.query)}${t.result ? ` → ${t.result.count} 条` : ''}`
       : t.type === 'post' ? esc((p.text || '').slice(0, 60))
       : `@${esc(p.handle)} ${[p.doFollow && '关注', p.doLike && '点赞', p.replyText ? '评论「' + esc(p.replyText) + '」' : p.replyAI ? 'AI 评论生成中…' : p.replyError ? '<span class="mut">（评论已放弃：' + esc(p.replyError) + '）</span>' : ''].filter(Boolean).join('+')}`;
-    return `<tr><td class="mut" style="white-space:nowrap">${t.status === 'queued' ? '计划 ' + fmt(t.notBefore) + '<br>' + rel(t.notBefore) : fmt(t.doneAt || t.startedAt)}</td><td>${who(e.account, '@' + esc(e.account))}</td><td>${TYPE[t.type] || t.type}</td><td>${desc}${t.error ? `<div class="mut" style="color:var(--r)">${esc(t.error)}</div>` : ''}</td><td>${tag(t.status)}</td><td>${t.status === 'queued' ? `<span class="btn red" data-act="task-cancel" data-id="${t.id}" style="white-space:nowrap">取消</span>` : t.status === 'running' ? `<span class="btn red" data-act="task-cancel" data-id="${t.id}" style="white-space:nowrap">停止</span>` : ''}</td></tr>`;
+    return `<tr><td class="mut" style="white-space:nowrap">${t.status === 'queued' ? '计划 ' + fmt(t.notBefore) + '<br>' + rel(t.notBefore) : fmt(t.doneAt || t.startedAt)}</td><td>${who(t.account, '@' + esc(t.account))}</td><td>${TYPE[t.type] || t.type}</td><td>${desc}${t.error ? `<div class="mut" style="color:var(--r)">${esc(t.error)}</div>` : ''}</td><td>${tag(t.status)}</td><td>${t.status === 'queued' ? `<span class="btn red" data-act="task-cancel" data-id="${t.id}" style="white-space:nowrap">取消</span>` : t.status === 'running' ? `<span class="btn red" data-act="task-cancel" data-id="${t.id}" style="white-space:nowrap">停止</span>` : ''}</td></tr>`;
   }).join('')}</table>`;
 
   // 日志
@@ -386,9 +390,9 @@ async function refresh() {
     }
     S = await api('GET', '/api/state' + (q.toString() ? '?' + q : ''));
     render();
-    $('#conn').textContent = '已连接 · ' + new Date().toLocaleTimeString('zh-CN', { hour12: false });
+    $('#conn').classList.remove('bad'); $('#conn').textContent = '已连接 · ' + new Date().toLocaleTimeString('zh-CN', { hour12: false });
   } catch (e) {
-    $('#conn').textContent = '连接失败：' + e.message;
+    $('#conn').textContent = '连接失败：' + e.message; $('#conn').classList.add('bad');
   }
 }
 
