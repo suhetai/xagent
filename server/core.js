@@ -367,13 +367,15 @@ export function tick() {
 
   // 发帖队列 → 发帖任务
   for (const acct of Object.values(d.accounts)) {
-    if (!canRun(acct)) continue;
+    if (!acct.enabled || !isOnline(acct) || isPaused(acct)) continue;
+    // 活跃时段外：只发手动指定了准确时间的帖子（不是自动排期的）
+    const offHours = !inActiveHours(acct);
     if (d.tasks.some((t) => t.account === acct.handle && t.type === 'post' && ACTIVE.has(t.status))) continue;
     if (todayCounts(acct.handle).post >= acct.limits.post) continue;
-    const queued = d.posts.filter((p) => p.account === acct.handle && p.status === 'queued');
+    const queued = d.posts.filter((p) => p.account === acct.handle && p.status === 'queued' && (!offHours || (p.scheduleAt && !p.autoSchedule)));
     let p = queued.filter((x) => x.scheduleAt && x.scheduleAt <= now).sort((a, b) => a.scheduleAt - b.scheduleAt)[0];
     const plan = acct.postPlan;
-    if (!p && plan.enabled) {
+    if (!p && plan.enabled && !offHours) {
       if (!plan.nextAt) plan.nextAt = now + rand(1, 5) * MIN;
       else if (plan.nextAt <= now) {
         p = queued.filter((x) => !x.scheduleAt).sort((a, b) => a.createdAt - b.createdAt)[0];
@@ -491,7 +493,17 @@ function nextTaskFor(handle) {
     store.save();
     return dump;
   }
-  if (!acct.enabled || isPaused(acct) || !inActiveHours(acct)) return null;
+  if (!acct.enabled || isPaused(acct)) return null;
+  if (!inActiveHours(acct)) {
+    // 活跃时段外只放行手动定时的发帖任务
+    const t = d.tasks.find((x) => x.account === handle && x.type === 'post' && x.status === 'queued' && x.notBefore <= now && !d.posts.find((p) => p.id === x.postId)?.autoSchedule);
+    if (!t) return null;
+    t.status = 'running';
+    t.startedAt = now;
+    t.attempts++;
+    store.save();
+    return t;
+  }
   const cands = d.tasks
     .filter((t) => t.account === handle && t.status === 'queued' && t.notBefore <= now)
     .sort((a, b) => (b.priority || 0) - (a.priority || 0) || a.notBefore - b.notBefore); // 回关优先
