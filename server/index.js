@@ -142,6 +142,12 @@ function addPosts(i) {
   const raw = Array.isArray(i.items) ? i.items : (Array.isArray(i.texts) ? i.texts : [i.text]).map((text) => ({ text }));
   const items = raw.map((x) => ({ text: str(x?.text, '', 25000).trim(), topicId: str(x?.topicId, null, 40), style: str(x?.style, '', 20) })).filter((x) => x.text);
   if (!items.length) bad('帖子内容为空');
+  // X 字数：中文/全角算 2，链接固定算 23；账号可设 maxChars（蓝 V 长文可调高），默认 280
+  const limit = store.data.accounts[account].maxChars || 280;
+  for (const [k, x] of items.entries()) {
+    const n = core.xLength(x.text);
+    if (n > limit) bad(`第 ${k + 1} 条超出字数：${n}/${limit}（中文算 2，链接算 23），整批未添加`);
+  }
   let scheduleAt = null;
   if (i.scheduleAt) {
     scheduleAt = typeof i.scheduleAt === 'number' ? i.scheduleAt : Date.parse(i.scheduleAt);
@@ -331,7 +337,12 @@ route('POST', '/api/posts', ({ body }) => addPosts(body));
 route('PATCH', '/api/posts/:id', ({ params, body }) => {
   const p = post(params);
   if (p.status === 'sending' || p.status === 'done') bad('发送中/已发送的帖子不能修改');
-  if (typeof body.text === 'string' && body.text.trim()) p.text = body.text.trim().slice(0, 25000);
+  if (typeof body.text === 'string' && body.text.trim()) {
+    const lim = store.data.accounts[p.account]?.maxChars || 280;
+    const n = core.xLength(body.text.trim());
+    if (n > lim) bad(`超出字数：${n}/${lim}（中文算 2，链接算 23）`);
+    p.text = body.text.trim().slice(0, 25000);
+  }
   if (body.scheduleAt === null || body.scheduleAt === '') p.scheduleAt = null;
   else if (body.scheduleAt !== undefined) {
     const ts = typeof body.scheduleAt === 'number' ? body.scheduleAt : Date.parse(body.scheduleAt);

@@ -129,7 +129,28 @@
   }
 
   // X 的输入框是 Draft.js，直接改 DOM 不生效。优先模拟粘贴（支持换行），失败再用 insertText。
+  // 先清空输入框：上一次发帖失败时 X 会把文字留在框里（草稿），不清就会接在后面导致超字数
+  async function clearEditor(ed) {
+    ed.focus();
+    await sleep(200);
+    if (ed.tagName === 'TEXTAREA') {
+      if (!ed.value) return;
+      ed.select();
+      document.execCommand('delete');
+      if (ed.value) {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(ed, '');
+        ed.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+    } else {
+      if (!txt(ed).trim()) return;
+      document.execCommand('selectAll');
+      document.execCommand('delete');
+    }
+    await sleep(400);
+  }
+
   async function insertText(ed, text) {
+    await clearEditor(ed);
     if (ed.tagName === 'TEXTAREA') {
       // 新界面的 <textarea>：用 insertText（会触发 React 的 input 事件），不行就用原生 setter + input 事件
       ed.focus();
@@ -141,7 +162,8 @@
         ed.dispatchEvent(new Event('input', { bubbles: true }));
         await sleep(500);
       }
-      return !!ed.value.trim();
+      // 只认完全等于要发的内容，残留草稿没清掉就算失败，不发出去
+      return ed.value.trim() === text.trim();
     }
     ed.focus();
     await sleep(300);

@@ -8,6 +8,11 @@ const MIN = 60_000;
 export const ONLINE_MS = 150_000; // 插件每 30 秒轮询一次（执行任务时每一步也会报到），2.5 分钟没消息视为离线
 
 export const rand = (a, b) => a + Math.random() * (b - a);
+// X 的加权字数：链接固定 23，CJK/emoji/全角算 2，其余算 1
+export function xLength(text) {
+  const t = String(text || '').replace(/https?:\/\/\S+/g, 'x'.repeat(23));
+  return [...t].reduce((n, ch) => n + (/[\u0000-\u10FF\u2000-\u200D\u2010-\u201F\u2032-\u2037]/.test(ch) ? 1 : 2), 0);
+}
 const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
 export const norm = (h) => String(h || '').trim().replace(/^@/, '').toLowerCase();
 const ACTIVE = new Set(['queued', 'running']);
