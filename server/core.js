@@ -356,6 +356,7 @@ export function tick() {
   // 互动规则 → 搜索任务
   for (const rule of d.rules) {
     if (!rule.enabled) continue;
+    if (rule.type === 'hn') continue; // HN 总结规则由 hn.js 处理
     for (const handle of ruleAccounts(rule)) runRuleFor(rule, d.accounts[handle], now);
   }
 

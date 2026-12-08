@@ -109,7 +109,7 @@
   </section>
 
   <section id="tab-rules" hidden>
-    <p><button class="btn" data-act="rule-new">新建互动规则</button> <button class="btn ghost" data-act="rule-new-fb">新建回关规则</button>
+    <p><button class="btn" data-act="rule-new">新建互动规则</button> <button class="btn ghost" data-act="rule-new-fb">新建回关规则</button> <button class="btn ghost" data-act="rule-new-hn">新建 HN 总结</button>
       <span class="mut">每一轮：搜索 → 选出 N 个没处理过的发帖人 → 按间隔逐个 点赞/评论/关注</span></p>
     <div id="rules"></div>
   </section>
@@ -197,6 +197,8 @@
       <label>每日点赞上限</label><input type="number" name="like" min="0">
       <label>每日评论上限</label><input type="number" name="reply" min="0">
       <label>每日发帖上限</label><input type="number" name="post" min="0">
+      <label>人设口吻</label><textarea name="persona" style="min-height:64px" placeholder="AI 写帖（HN 总结等）时用的说话风格，例如：理性冷静的上班族，说话有条理，带点冷幽默"></textarea>
+      <label>单条字数上限</label><div><input type="number" name="maxChars" min="50"> <span class="mut">X 加权字数（中文算 2，链接算 23），普通号 280</span></div>
       <label>自动排期间隔</label><div><input type="number" name="a0" min="10"> ~ <input type="number" name="a1" min="10"> 分钟 <span class="mut">Claude 写的帖子按这个随机间隔排时间</span></div>
       <label>开始玩 X 的日期</label><div><input type="text" name="startDate" placeholder="YYYY-MM-DD" style="width:120px"> <span class="mut">帖子里的 {day} 发送时换成第几天</span></div>
       <label>待发提醒</label><div>少于 <input type="number" name="lowWater" min="0"> 条时提示补货</div>
@@ -210,7 +212,7 @@
   <form id="fRule">
     <h3 id="rTitle">互动规则</h3>
     <div class="grid">
-      <label>类型</label><select name="type"><option value="search">搜标签互动</option><option value="followback">回关粉丝</option></select>
+      <label>类型</label><select name="type"><option value="search">搜标签互动</option><option value="followback">回关粉丝</option><option value="hn">HN 科技总结</option></select>
       <label>名称</label><input type="text" name="name">
       <label>账号</label><div>
         <label style="text-align:left"><input type="checkbox" name="allAccounts"> <b>全部账号</b>（包括以后新增的号）</label>
@@ -219,9 +221,13 @@
       </div>
       <label class="only-search">搜索词</label><div class="only-search"><input type="text" name="query" style="width:260px"> <select name="searchMode"><option value="live">最新</option><option value="top">热门</option></select></div>
       <label>每轮间隔</label><div><input type="number" name="everyMinMin" min="5"> ~ <input type="number" name="everyMaxMin" min="5"> 分钟</div>
-      <label>每轮处理人数</label><div><input type="number" name="followsPerRun" min="1" max="50"> <span class="mut">每轮挑几个没处理过的发帖人</span></div>
-      <label>人与人间隔</label><div><input type="number" name="gapMinSec" min="10"> ~ <input type="number" name="gapMaxSec" min="10"> 秒</div>
+      <label class="not-hn">每轮处理人数</label><div class="not-hn"><input type="number" name="followsPerRun" min="1" max="50"> <span class="mut">每轮挑几个没处理过的发帖人</span></div>
+      <label class="not-hn">人与人间隔</label><div class="not-hn"><input type="number" name="gapMinSec" min="10"> ~ <input type="number" name="gapMaxSec" min="10"> 秒</div>
       <label class="only-search">动作</label><div class="only-search"><label><input type="checkbox" name="follow"> 关注</label> <label><input type="checkbox" name="like"> 点赞该帖</label> <label><input type="checkbox" name="reply"> 评论</label></div>
+      <label class="only-hn">最低热度</label><div class="only-hn"><input type="number" name="hnMinScore" min="0"> 分 · 只看 <input type="number" name="hnMaxAgeHours" min="1"> 小时内的 <span class="mut">HN 上的分数</span></div>
+      <label class="only-hn">关键词</label><input class="only-hn" type="text" name="hnKeywords" style="max-width:none" placeholder="用 | 分隔，标题里出现任一个才选">
+      <label class="only-hn">写作要求</label><textarea class="only-hn" name="hnPrompt" style="min-height:150px"></textarea>
+      <label class="only-hn"></label><div class="only-hn mut">每轮给每个号各写一条，放进发帖队列按间隔排期（可在「发帖队列」预览修改）。口吻用各账号设置里的「人设」。同一条新闻全局只用一次；队列里还有没发的 HN 帖就先不写新的。</div>
       <label class="only-search">评论概率</label><div class="only-search"><input type="number" name="replyPct" min="0" max="100"> %</div>
       <label class="only-search">评论方式</label><div class="only-search">
         <label style="text-align:left"><input type="radio" name="replyMode" value="ai"> AI 生成（按要求针对每条帖子写）</label>
@@ -271,7 +277,7 @@ function blob(h, size = 22) {
   return `<svg class="blob" style="width:${size}px;height:${size}px;color:${BOT_COLORS[Math.floor(n / 11) % BOT_COLORS.length]}"><use href="#${BOT_SHAPES[Math.floor(n / 5) % BOT_SHAPES.length]}"/></svg>`;
 }
 const who = (h, label) => `<span class="who">${blob(h)}${label}</span>`;
-const STYLES = { daily: '日更打卡', ask: '不懂就问', report: '开奖汇报', congrats: '恭喜飞升', emo: '丧/自嘲', goal: '目标宣言' };
+const STYLES = { hn: 'HN 总结',  daily: '日更打卡', ask: '不懂就问', report: '开奖汇报', congrats: '恭喜飞升', emo: '丧/自嘲', goal: '目标宣言' };
 const STATUS = {
   queued: ['待执行', 'b'], running: ['执行中', 'y'], done: ['完成', 'g'], failed: ['失败', 'r'],
   expired: ['过期', ''], cancelled: ['取消', ''], skipped: ['跳过', ''], sending: ['发送中', 'y'],
@@ -330,7 +336,7 @@ function render() {
       <div><b>${esc(r.name)}</b> ${r.enabled ? '<span class="tag g">启用</span>' : '<span class="tag">停用</span>'} <span class="mut">${r.allAccounts ? '全部账号' : r.activeAccounts.length + ' 个账号'}</span></div>
       <div><span class="btn ghost" data-act="rule-run" data-id="${r.id}">立即跑一轮</span><span class="btn ghost" data-act="rule-toggle" data-id="${r.id}">${r.enabled ? '停用' : '启用'}</span><span class="btn ghost" data-act="rule-edit" data-id="${r.id}">编辑</span><span class="btn red" data-act="rule-del" data-id="${r.id}">删除</span></div>
     </div>
-    <div style="margin-top:6px">${r.type === 'followback' ? `<span class="tag b">回关</span> 每 ${r.everyMinMin}~${r.everyMaxMin} 分钟看一次粉丝列表，每轮回关最多 ${r.followsPerRun} 人，人与人间隔 ${r.gapMinSec}~${r.gapMaxSec} 秒（优先于互关，共用每日关注上限）</div><div style="display:none">` : ''}搜索 <code>${esc(r.query)}</code>（${r.searchMode === 'top' ? '热门' : '最新'}），每 ${r.everyMinMin}~${r.everyMaxMin} 分钟一轮，每轮 ${r.followsPerRun} 人，人与人间隔 ${r.gapMinSec}~${r.gapMaxSec} 秒；
+    <div style="margin-top:6px">${r.type === 'hn' ? `<span class="tag b">HN 总结</span> 每 ${Math.round(r.everyMinMin / 60 * 10) / 10}~${Math.round(r.everyMaxMin / 60 * 10) / 10} 小时给每个号写一条 · 热度 ≥ ${r.hnMinScore} 分 · ${r.hnMaxAgeHours} 小时内</div><div style="display:none">` : r.type === 'followback' ? `<span class="tag b">回关</span> 每 ${r.everyMinMin}~${r.everyMaxMin} 分钟看一次粉丝列表，每轮回关最多 ${r.followsPerRun} 人，人与人间隔 ${r.gapMinSec}~${r.gapMaxSec} 秒（优先于互关，共用每日关注上限）</div><div style="display:none">` : ''}搜索 <code>${esc(r.query)}</code>（${r.searchMode === 'top' ? '热门' : '最新'}），每 ${r.everyMinMin}~${r.everyMaxMin} 分钟一轮，每轮 ${r.followsPerRun} 人，人与人间隔 ${r.gapMinSec}~${r.gapMaxSec} 秒；
       动作：${[r.follow && '关注', r.like && '点赞', r.reply && (r.replyMode === 'ai' ? `AI 评论(${Math.round(r.replyProb * 100)}%)` : `模板评论(${Math.round(r.replyProb * 100)}%，${r.replyTemplates.length} 条)`)].filter(Boolean).join(' + ') || '无'}</div>
     <table style="margin-top:6px">${r.activeAccounts.map((h) => ruleRow(r, h)).join('') || '<tr><td class="mut">没有账号</td></tr>'}</table>
   </div>`).join('') : '<p class="mut">还没有规则。</p>';
@@ -343,7 +349,7 @@ function render() {
     <td>${tag(p.status)}${p.error ? `<div class="mut" style="color:var(--r)">${esc(p.error)}</div>` : ''}</td>
     <td>${who(p.account, '@' + esc(p.account))}</td>
     <td class="pre">${esc(String(p.preview ?? p.text).replace(/\n\s*\n/g, '\n'))}${p.topicText || p.style ? `<div class="mut" style="margin-top:4px">${p.style ? `<span class="tag b">${esc(STYLES[p.style] || p.style)}</span> ` : ''}${p.topicText ? '话题：' + esc(p.topicText) : ''}</div>` : ''}</td>
-    <td class="mut" style="white-space:nowrap">${p.status === 'done' ? '发于 ' + fmt(p.postedAt) + (p.url ? `<br><a href="${esc(p.url)}" target="_blank">查看</a>` : '') : p.scheduleAt ? (p.autoSchedule ? '自动排期 ' : '定时 ') + fmt(p.scheduleAt) + '<br>' + rel(p.scheduleAt) : '排队中'}<br>来源 ${esc(p.source)}</td>
+    <td class="mut" style="white-space:nowrap">${p.status === 'done' ? '发于 ' + fmt(p.postedAt) + (p.url ? `<br><a href="${esc(p.url)}" target="_blank">查看</a>` : '') : p.scheduleAt ? (p.autoSchedule ? '自动排期 ' : '定时 ') + fmt(p.scheduleAt) + '<br>' + rel(p.scheduleAt) : '排队中'}<br>来源 ${esc(p.source)}${p.hn ? `<br><a href="${esc(p.hn.url)}" target="_blank">原文</a> · <a href="https://news.ycombinator.com/item?id=${p.hn.id}" target="_blank">HN</a>` : ''}</td>
     <td style="white-space:nowrap">${['queued', 'failed'].includes(p.status) ? `<span class="btn ghost" data-act="post-edit" data-id="${p.id}">改</span><span class="btn ghost" data-act="post-time" data-id="${p.id}">改时间</span>` : ''}${p.status === 'failed' ? `<span class="btn ghost" data-act="post-retry" data-id="${p.id}">重试</span>` : ''}${p.status !== 'sending' ? `<span class="btn red" data-act="post-del" data-id="${p.id}">删</span>` : ''}</td>
   </tr>`).join('')}</table>` : '<p class="mut">没有帖子。</p>';
 
@@ -421,6 +427,7 @@ const ACTS = {
     f.enabled.checked = a.enabled; f.h0.value = a.activeHours[0]; f.h1.value = a.activeHours[1];
     for (const k of ['follow', 'like', 'reply', 'post']) f[k].value = a.limits[k];
     f.planOn.checked = a.postPlan.enabled; f.g0.value = a.postPlan.minGapMin; f.g1.value = a.postPlan.maxGapMin;
+    f.persona.value = a.persona || ''; f.maxChars.value = a.maxChars || 280;
     f.a0.value = a.autoPost.minGapMin; f.a1.value = a.autoPost.maxGapMin; f.startDate.value = a.autoPost.startDate || ''; f.lowWater.value = a.autoPost.lowWater;
     $('#dlgAccount').showModal();
   },
@@ -429,6 +436,7 @@ const ACTS = {
 
   'rule-new': () => openRule(null, RULE_NEW),
   'rule-new-fb': () => openRule(null, RULE_NEW_FB),
+  'rule-new-hn': () => openRule(null, RULE_NEW_HN),
   'rule-edit': (id) => openRule(S.rules.find((r) => r.id === id)),
   'rule-run': (id) => act(() => api('POST', `/api/rules/${id}/run`)),
   'rule-toggle': (id) => { const r = S.rules.find((x) => x.id === id); act(() => api('PATCH', `/api/rules/${id}`, { enabled: !r.enabled })); },
@@ -502,22 +510,26 @@ $('#fAccount').onsubmit = (e) => {
       activeHours: [+f.h0.value, +f.h1.value],
       limits: { follow: +f.follow.value, like: +f.like.value, reply: +f.reply.value, post: +f.post.value },
       postPlan: { enabled: f.planOn.checked, minGapMin: +f.g0.value, maxGapMin: +f.g1.value },
+      persona: f.persona.value, maxChars: +f.maxChars.value,
       autoPost: { minGapMin: +f.a0.value, maxGapMin: +f.a1.value, startDate: f.startDate.value, lowWater: +f.lowWater.value },
     });
     $('#dlgAccount').close();
   });
 };
 
+const RULE_NEW_HN = { type: 'hn', name: 'HN 科技总结', query: '', searchMode: 'live', everyMinMin: 240, everyMaxMin: 420, followsPerRun: 1, gapMinSec: 60, gapMaxSec: 60, follow: false, like: false, reply: false, replyProb: 0, replyMode: 'ai', replyPrompt: '', replyMaxChars: 30, replyTemplates: [], enabled: false, hnMinScore: 100, hnMaxAgeHours: 72, hnKeywords: '', hnPrompt: '' };
 const RULE_NEW_FB = { type: 'followback', name: '回关', query: '', searchMode: 'live', everyMinMin: 120, everyMaxMin: 180, followsPerRun: 5, gapMinSec: 45, gapMaxSec: 120, follow: true, like: false, reply: false, replyProb: 0, replyMode: 'ai', replyPrompt: '', replyMaxChars: 30, replyTemplates: [], enabled: false };
 const RULE_NEW = { type: 'search', name: '互关', query: '#蓝v互关', searchMode: 'live', everyMinMin: 60, everyMaxMin: 90, followsPerRun: 3, gapMinSec: 60, gapMaxSec: 180, follow: true, like: true, reply: false, replyProb: 1, replyMode: 'ai', replyPrompt: '结合帖子正文内容，随机带一点自己的情绪来回复，不要太极端，口语化，不要太多符号，不超过10个字', replyMaxChars: 20, replyTemplates: [], enabled: false };
 function syncRuleType() {
-  const fb = $('#fRule').type.value === 'followback';
+  const ty = $('#fRule').type.value, fb = ty !== 'search';
   document.querySelectorAll('#fRule .only-search').forEach((el) => (el.style.display = fb ? 'none' : ''));
+  document.querySelectorAll('#fRule .only-hn').forEach((el) => (el.style.display = ty === 'hn' ? '' : 'none'));
+  document.querySelectorAll('#fRule .not-hn').forEach((el) => (el.style.display = ty === 'hn' ? 'none' : ''));
   if (typeof syncReplyMode === 'function') syncReplyMode();
 }
 $('#fRule').type.onchange = syncRuleType;
 function syncReplyMode() {
-  const f = $('#fRule'), ai = f.replyMode.value === 'ai', fb = f.type.value === 'followback';
+  const f = $('#fRule'), ai = f.replyMode.value === 'ai', fb = f.type.value !== 'search';
   document.querySelectorAll('#fRule .reply-ai').forEach((el) => (el.style.display = fb || !ai ? 'none' : ''));
   document.querySelectorAll('#fRule .reply-tpl').forEach((el) => (el.style.display = fb || ai ? 'none' : ''));
 }
@@ -539,7 +551,7 @@ $('#fRule').allAccounts.onchange = syncAllAccounts;
 function openRule(r, preset) {
   editingRule = r ? r.id : null;
   const v = r || preset || RULE_NEW, f = $('#fRule');
-  $('#rTitle').textContent = (r ? '编辑' : '新建') + ((v.type === 'followback') ? '回关规则' : '互动规则');
+  $('#rTitle').textContent = (r ? '编辑' : '新建') + (({ followback: '回关规则', hn: 'HN 总结规则' }[v.type] || '互动规则'));
   for (const k of ['name', 'query', 'searchMode', 'everyMinMin', 'everyMaxMin', 'followsPerRun', 'gapMinSec', 'gapMaxSec']) f[k].value = v[k];
   for (const k of ['follow', 'like', 'reply', 'enabled']) f[k].checked = v[k];
   const chosen = new Set(r ? r.accounts : []);
@@ -554,6 +566,8 @@ function openRule(r, preset) {
   $('#rTestOut').textContent = '';
   syncReplyMode();
   f.type.value = v.type || 'search';
+  f.hnMinScore.value = v.hnMinScore ?? 100; f.hnMaxAgeHours.value = v.hnMaxAgeHours ?? 72;
+  f.hnKeywords.value = v.hnKeywords || S.hnDefaults.hnKeywords; f.hnPrompt.value = v.hnPrompt || S.hnDefaults.hnPrompt;
   syncRuleType();
   $('#dlgRule').showModal();
 }
@@ -567,6 +581,7 @@ $('#fRule').onsubmit = (e) => {
     follow: f.follow.checked, like: f.like.checked, reply: f.reply.checked, enabled: f.enabled.checked,
     replyProb: +f.replyPct.value / 100, replyTemplates: f.replyTemplates.value.split('\n'),
     replyMode: f.replyMode.value, replyPrompt: f.replyPrompt.value, replyMaxChars: +f.replyMaxChars.value,
+    hnMinScore: +f.hnMinScore.value, hnMaxAgeHours: +f.hnMaxAgeHours.value, hnKeywords: f.hnKeywords.value, hnPrompt: f.hnPrompt.value,
   };
   act(async () => {
     await (editingRule ? api('PATCH', `/api/rules/${editingRule}`, body) : api('POST', '/api/rules', body));

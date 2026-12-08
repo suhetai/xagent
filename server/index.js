@@ -6,6 +6,7 @@ import crypto from 'node:crypto';
 import { store } from './store.js';
 import * as core from './core.js';
 import * as llm from './llm.js';
+import * as hn from './hn.js';
 
 store.load();
 core.upgradeAccounts();
@@ -43,7 +44,7 @@ const str = (v, def, max = 500) => (typeof v === 'string' ? v.slice(0, max) : de
 function cleanRule(i, base) {
   const r = { ...base };
   r.name = str(i.name, r.name, 60).trim() || '未命名';
-  if (i.type === 'search' || i.type === 'followback') r.type = i.type;
+  if (['search', 'followback', 'hn'].includes(i.type)) r.type = i.type;
   r.type ||= 'search';
   // 账号：accounts 数组（兼容旧的单个 account），或 allAccounts = 全部账号（含以后新增）
   if (Array.isArray(i.accounts)) r.accounts = [...new Set(i.accounts.map(core.norm).filter(Boolean))];
@@ -76,7 +77,14 @@ function cleanRule(i, base) {
   }
   r.gapMinSec = num(i.gapMinSec, r.gapMinSec, 10, 24 * 3600);
   r.gapMaxSec = num(i.gapMaxSec, r.gapMaxSec, r.gapMinSec, 24 * 3600);
-  if (r.type === 'followback') {
+  if (r.type === 'hn') {
+    r.hnMinScore = Math.round(num(i.hnMinScore, r.hnMinScore ?? hn.HN_DEFAULTS.hnMinScore, 0, 5000));
+    r.hnMaxAgeHours = Math.round(num(i.hnMaxAgeHours, r.hnMaxAgeHours ?? hn.HN_DEFAULTS.hnMaxAgeHours, 1, 24 * 14));
+    r.hnKeywords = str(i.hnKeywords, r.hnKeywords ?? hn.HN_DEFAULTS.hnKeywords, 1000).trim() || hn.HN_DEFAULTS.hnKeywords;
+    try { new RegExp(r.hnKeywords); } catch { bad('关键词格式不对（用 | 分隔）'); }
+    r.hnPrompt = str(i.hnPrompt, r.hnPrompt ?? hn.HN_DEFAULTS.hnPrompt, 3000).trim() || hn.HN_DEFAULTS.hnPrompt;
+    r.follow = r.like = r.reply = false;
+  } else if (r.type === 'followback') {
     r.like = false; // 回关只关注
     r.reply = false;
     r.follow = true;
@@ -91,6 +99,8 @@ function cleanRule(i, base) {
 
 function patchAccount(a, i) {
   a.enabled = bool(i.enabled, a.enabled);
+  if (typeof i.persona === 'string') a.persona = i.persona.trim().slice(0, 500); // 人设口吻，AI 写帖用
+  if (i.maxChars !== undefined) a.maxChars = Math.round(num(i.maxChars, a.maxChars || 280, 50, 25000));
   if (Array.isArray(i.activeHours) && i.activeHours.length === 2) a.activeHours = i.activeHours.map((h, k) => Math.round(num(h, a.activeHours[k], 0, 24)));
   if (i.limits && typeof i.limits === 'object') {
     for (const k of ['follow', 'like', 'reply', 'post']) a.limits[k] = Math.round(num(i.limits[k], a.limits[k], 0, 1000));
@@ -219,6 +229,7 @@ function snapshot(q = new URLSearchParams()) {
       return { ...p, preview: a && p.status !== 'done' ? core.renderText(a, p.text, p.scheduleAt || Date.now()) : p.sentText || p.text };
     }),
     topics: d.topics,
+    hnDefaults: hn.HN_DEFAULTS,
     tasks: d.tasks
       .filter((t) => (!tAcc || t.account === tAcc) && (!tType || t.type === tType) && (!tStatus || t.status === tStatus))
       .sort((a, b) => (b.startedAt || b.notBefore) - (a.startedAt || a.notBefore))
@@ -317,6 +328,7 @@ route('POST', '/api/rules/:id/run', ({ params }) => {
   // 立即跑一轮：每个账号错开 0~3 分钟开始，不让所有号同一秒开跑
   for (const h of core.ruleAccounts(r)) core.ruleState(r, h).nextRunAt = Date.now() + Math.random() * 3 * 60_000;
   core.tick();
+  hn.tick();
   return { ok: true };
 });
 route('DELETE', '/api/rules/:id', ({ params }) => {
@@ -496,6 +508,7 @@ const server = http.createServer(async (req, res) => {
 setInterval(() => {
   try {
     core.tick();
+    hn.tick();
   } catch (e) {
     console.error('tick error', e);
   }

@@ -88,3 +88,19 @@ export async function genReply({ prompt, tweetText, maxChars = 30 }) {
 export function looksLikeInstruction(s) {
   return /不要|不超过|字以内|要求|结合|根据|随机|语气|风格|请(你|帮)|生成|回复.*(短|长)/.test(String(s || ''));
 }
+
+// 通用对话：给 HN 总结等长文生成用。返回原始文本
+export async function chat(messages, { maxTokens = 600, temperature = 0.9, model } = {}) {
+  const c = llmConfig();
+  if (!c.baseURL || !c.apiKey) throw new Error('未配置 AI 接口（控制台「设置」页）');
+  const r = await fetch(c.baseURL.replace(/\/$/, '') + '/chat/completions', {
+    method: 'POST',
+    headers: { authorization: 'Bearer ' + c.apiKey, 'content-type': 'application/json' },
+    signal: AbortSignal.timeout(60_000),
+    body: JSON.stringify({ model: model || c.model || DEFAULT_MODEL, temperature, max_tokens: maxTokens, enable_thinking: false, messages }),
+  });
+  const text = await r.text();
+  if (!r.ok) throw new Error(`AI 接口 HTTP ${r.status}: ${text.slice(0, 200)}`);
+  const j = JSON.parse(text);
+  return String(j.choices?.[0]?.message?.content || '').replace(/<think>[\s\S]*?<\/think>/g, '').trim();
+}
