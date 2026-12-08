@@ -9,6 +9,7 @@ const HN = 'https://hacker-news.firebaseio.com/v0';
 
 export const HN_DEFAULTS = {
   hnMinScore: 100, // 最低 HN 分数
+  hnExclude: 'FBI|probe|lawsuit|sue|sued|court|senator|congress|Trump|Biden|Lutnick|election|police|surveillance|war|military|sanction|arrest|fraud|scam|death|killed|abuse|wife|husband|affair', // 标题出现就跳过：政治、官司、指控个人等
   hnMaxAgeHours: 72, // 只看多新的帖子
   hnKeywords: 'AI|LLM|GPT|Claude|Gemini|Qwen|DeepSeek|Kimi|OpenAI|Anthropic|DeepMind|Llama|Mistral|model|models|agent|agents|robot|GPU|Nvidia|chip|neural|inference',
   hnPrompt:
@@ -16,7 +17,8 @@ export const HN_DEFAULTS = {
     '自然地分成一到两段，不要一句一行。不要 emoji，不要话题标签，不要 @ 人。\n' +
     '必须故意带 1~2 处手打的小错（这是硬性要求）：比如中文句子里混一个英文逗号或句号、「的地得」用错一个、「在/再」写反、结尾不加句号。别超过 2 处。不要用书名号和引号。\n' +
     '只用文章里有的事实和数字，不要编。文章里是推测或没被验证的，要说清楚。\n' +
-    '中文控制在 110 个字左右，最多不超过 125 个字。',
+    '中文控制在 110 个字左右，最多不超过 125 个字。\n' +
+    '如果这条新闻主要是政治、官司、调查、对具体个人的指控或私生活，只输出 SKIP 四个字母。',
 };
 
 // ---------- HN 数据（缓存 20 分钟） ----------
@@ -82,9 +84,14 @@ async function pickStory(rule) {
   } catch {
     re = new RegExp(`\\b(${HN_DEFAULTS.hnKeywords})\\b`, 'i');
   }
+  let ex = null;
+  try {
+    const src = rule.hnExclude ?? HN_DEFAULTS.hnExclude;
+    if (src) ex = new RegExp(`\\b(${src})\\b`, 'i');
+  } catch {}
   const now = Date.now() / 1000;
   const cands = (await hnItems())
-    .filter((it) => it.url && !d.hnUsed[it.id] && re.test(it.title))
+    .filter((it) => it.url && !d.hnUsed[it.id] && re.test(it.title) && !(ex && ex.test(it.title)))
     .filter((it) => it.score >= (rule.hnMinScore ?? 100) && now - it.time < (rule.hnMaxAgeHours ?? 72) * 3600)
     .sort((a, b) => b.score - a.score);
   return cands.slice(0, 5).sort(() => Math.random() - 0.5);
@@ -97,6 +104,24 @@ function clean(s) {
     .replace(/\p{Extended_Pictographic}|\u{FE0F}|\u{200D}/gu, '')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
+}
+
+// 手打感：随机加 1~2 处小错（模型自己不太会犯），每种最多一次
+export function humanize(s) {
+  const ops = [
+    (t) => { const idx = [...t.matchAll(/，/g)].map((m) => m.index); if (!idx.length) return null; const i = idx[Math.floor(Math.random() * idx.length)]; return t.slice(0, i) + ',' + t.slice(i + 1); },
+    (t) => (/[。！]$/.test(t) ? t.slice(0, -1) : null),
+    (t) => (t.includes('再') ? t.replace('再', '在') : null),
+    (t) => { const m = t.match(/。(?=[^\n])/); return m ? t.slice(0, m.index) + '. ' + t.slice(m.index + 1) : null; },
+  ].sort(() => Math.random() - 0.5);
+  let n = 1 + (Math.random() < 0.5 ? 1 : 0);
+  let out = s;
+  for (const op of ops) {
+    if (!n) break;
+    const r = op(out);
+    if (r && r !== out) { out = r; n--; }
+  }
+  return out;
 }
 
 async function write(rule, acct, story, text) {
@@ -118,7 +143,9 @@ async function write(rule, acct, story, text) {
       ]),
     );
   }
+  if (/^\s*SKIP\s*$/i.test(out)) throw Object.assign(new Error('AI 判断是政治/争议类新闻，跳过'), { skip: true });
   if (!out) throw new Error('AI 返回为空');
+  out = humanize(out);
   if (core.xLength(out) > limit) throw new Error(`AI 写出来还是超长（${core.xLength(out)}/${limit}）`);
   return out;
 }
@@ -147,7 +174,16 @@ export async function runFor(rule, acct) {
         lastErr = `抓不到原文（${e.message}）`;
         continue; // 换下一条
       }
-      const body = await write(rule, acct, story, text);
+      let body;
+      try {
+        body = await write(rule, acct, story, text);
+      } catch (e) {
+        if (e.skip) {
+          lastErr = e.message;
+          continue;
+        }
+        throw e;
+      }
       const p = {
         id: store.id('p'),
         account: acct.handle,

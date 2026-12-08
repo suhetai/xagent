@@ -82,6 +82,8 @@ function cleanRule(i, base) {
     r.hnMaxAgeHours = Math.round(num(i.hnMaxAgeHours, r.hnMaxAgeHours ?? hn.HN_DEFAULTS.hnMaxAgeHours, 1, 24 * 14));
     r.hnKeywords = str(i.hnKeywords, r.hnKeywords ?? hn.HN_DEFAULTS.hnKeywords, 1000).trim() || hn.HN_DEFAULTS.hnKeywords;
     try { new RegExp(r.hnKeywords); } catch { bad('关键词格式不对（用 | 分隔）'); }
+    r.hnExclude = str(i.hnExclude, r.hnExclude ?? hn.HN_DEFAULTS.hnExclude, 1000).trim();
+    try { if (r.hnExclude) new RegExp(r.hnExclude); } catch { bad('排除词格式不对（用 | 分隔）'); }
     r.hnPrompt = str(i.hnPrompt, r.hnPrompt ?? hn.HN_DEFAULTS.hnPrompt, 3000).trim() || hn.HN_DEFAULTS.hnPrompt;
     r.follow = r.like = r.reply = false;
   } else if (r.type === 'followback') {

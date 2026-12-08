@@ -226,6 +226,7 @@
       <label class="only-search">动作</label><div class="only-search"><label><input type="checkbox" name="follow"> 关注</label> <label><input type="checkbox" name="like"> 点赞该帖</label> <label><input type="checkbox" name="reply"> 评论</label></div>
       <label class="only-hn">最低热度</label><div class="only-hn"><input type="number" name="hnMinScore" min="0"> 分 · 只看 <input type="number" name="hnMaxAgeHours" min="1"> 小时内的 <span class="mut">HN 上的分数</span></div>
       <label class="only-hn">关键词</label><input class="only-hn" type="text" name="hnKeywords" style="max-width:none" placeholder="用 | 分隔，标题里出现任一个才选">
+      <label class="only-hn">排除词</label><input class="only-hn" type="text" name="hnExclude" style="max-width:none" placeholder="标题出现就跳过（政治、官司、指控个人等）">
       <label class="only-hn">写作要求</label><textarea class="only-hn" name="hnPrompt" style="min-height:150px"></textarea>
       <label class="only-hn"></label><div class="only-hn mut">每轮给每个号各写一条，放进发帖队列按间隔排期（可在「发帖队列」预览修改）。口吻用各账号设置里的「人设」。同一条新闻全局只用一次；队列里还有没发的 HN 帖就先不写新的。</div>
       <label class="only-search">评论概率</label><div class="only-search"><input type="number" name="replyPct" min="0" max="100"> %</div>
@@ -567,7 +568,7 @@ function openRule(r, preset) {
   syncReplyMode();
   f.type.value = v.type || 'search';
   f.hnMinScore.value = v.hnMinScore ?? 100; f.hnMaxAgeHours.value = v.hnMaxAgeHours ?? 72;
-  f.hnKeywords.value = v.hnKeywords || S.hnDefaults.hnKeywords; f.hnPrompt.value = v.hnPrompt || S.hnDefaults.hnPrompt;
+  f.hnKeywords.value = v.hnKeywords || S.hnDefaults.hnKeywords; f.hnExclude.value = v.hnExclude ?? S.hnDefaults.hnExclude; f.hnPrompt.value = v.hnPrompt || S.hnDefaults.hnPrompt;
   syncRuleType();
   $('#dlgRule').showModal();
 }
@@ -581,7 +582,7 @@ $('#fRule').onsubmit = (e) => {
     follow: f.follow.checked, like: f.like.checked, reply: f.reply.checked, enabled: f.enabled.checked,
     replyProb: +f.replyPct.value / 100, replyTemplates: f.replyTemplates.value.split('\n'),
     replyMode: f.replyMode.value, replyPrompt: f.replyPrompt.value, replyMaxChars: +f.replyMaxChars.value,
-    hnMinScore: +f.hnMinScore.value, hnMaxAgeHours: +f.hnMaxAgeHours.value, hnKeywords: f.hnKeywords.value, hnPrompt: f.hnPrompt.value,
+    hnMinScore: +f.hnMinScore.value, hnMaxAgeHours: +f.hnMaxAgeHours.value, hnKeywords: f.hnKeywords.value, hnExclude: f.hnExclude.value, hnPrompt: f.hnPrompt.value,
   };
   act(async () => {
     await (editingRule ? api('PATCH', `/api/rules/${editingRule}`, body) : api('POST', '/api/rules', body));
