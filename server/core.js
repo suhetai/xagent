@@ -466,9 +466,18 @@ export function agentPoll(body) {
     log('info', `插件已是最新版 ${body.version}，跳过重载`, handle || null);
   } else if (prev.reloadPending) {
     log('info', `插件重载（${body.version || '?'} → 磁盘上的新版本）`, handle || null);
+    d.agents[agentId].reloadedFrom = body.version || '?';
     store.save();
     return { task: null, reload: true };
   }
+  // 重载过但版本没变：插件加载的那份代码不是最新的（Mac 上没 pull 成功，或加载的不是仓库目录）
+  if (prev.reloadedFrom) {
+    const latest = latestExtVersion();
+    if (body.version && body.version !== latest && body.version === prev.reloadedFrom) {
+      d.agents[agentId].staleAfterReload = true;
+      log('warn', `重载后版本还是 ${body.version}（最新 ${latest}）：Mac 上插件加载的目录里不是最新代码，请检查 git pull 是否成功、插件「来源」路径是否是仓库的 extension 目录`, handle || null);
+    }
+  } else if (prev.staleAfterReload && body.version !== latestExtVersion()) d.agents[agentId].staleAfterReload = true;
   if (!handle) {
     store.save();
     return { task: null };
