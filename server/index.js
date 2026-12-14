@@ -7,6 +7,7 @@ import { store } from './store.js';
 import * as core from './core.js';
 import * as llm from './llm.js';
 import * as hn from './hn.js';
+import * as quote from './quote.js';
 
 store.load();
 core.upgradeAccounts();
@@ -44,7 +45,7 @@ const str = (v, def, max = 500) => (typeof v === 'string' ? v.slice(0, max) : de
 function cleanRule(i, base) {
   const r = { ...base };
   r.name = str(i.name, r.name, 60).trim() || '未命名';
-  if (['search', 'followback', 'hn'].includes(i.type)) r.type = i.type;
+  if (['search', 'followback', 'hn', 'quote'].includes(i.type)) r.type = i.type;
   r.type ||= 'search';
   // 账号：accounts 数组（兼容旧的单个 account），或 allAccounts = 全部账号（含以后新增）
   if (Array.isArray(i.accounts)) r.accounts = [...new Set(i.accounts.map(core.norm).filter(Boolean))];
@@ -77,7 +78,16 @@ function cleanRule(i, base) {
   }
   r.gapMinSec = num(i.gapMinSec, r.gapMinSec, 10, 24 * 3600);
   r.gapMaxSec = num(i.gapMaxSec, r.gapMaxSec, r.gapMinSec, 24 * 3600);
-  if (r.type === 'hn') {
+  if (r.type === 'quote') {
+    r.quoteKeywords = str(i.quoteKeywords, r.quoteKeywords ?? quote.QUOTE_DEFAULTS.quoteKeywords, 500).trim() || quote.QUOTE_DEFAULTS.quoteKeywords;
+    r.quoteMinLikes = Math.round(num(i.quoteMinLikes, r.quoteMinLikes ?? quote.QUOTE_DEFAULTS.quoteMinLikes, 50, 1e7));
+    r.quoteDays = Math.round(num(i.quoteDays, r.quoteDays ?? quote.QUOTE_DEFAULTS.quoteDays, 1, 7));
+    r.quoteLang = ['zh', 'en', ''].includes(i.quoteLang) ? i.quoteLang : (r.quoteLang ?? '');
+    r.quoteExclude = str(i.quoteExclude, r.quoteExclude ?? quote.QUOTE_DEFAULTS.quoteExclude, 1000).trim();
+    try { if (r.quoteExclude) new RegExp(r.quoteExclude); } catch { bad('排除词格式不对'); }
+    r.quotePrompt = str(i.quotePrompt, r.quotePrompt ?? quote.QUOTE_DEFAULTS.quotePrompt, 3000).trim() || quote.QUOTE_DEFAULTS.quotePrompt;
+    r.follow = r.like = r.reply = false;
+  } else if (r.type === 'hn') {
     r.hnMinScore = Math.round(num(i.hnMinScore, r.hnMinScore ?? hn.HN_DEFAULTS.hnMinScore, 0, 5000));
     r.hnMaxAgeHours = Math.round(num(i.hnMaxAgeHours, r.hnMaxAgeHours ?? hn.HN_DEFAULTS.hnMaxAgeHours, 1, 24 * 14));
     r.hnKeywords = str(i.hnKeywords, r.hnKeywords ?? hn.HN_DEFAULTS.hnKeywords, 1000).trim() || hn.HN_DEFAULTS.hnKeywords;
@@ -232,6 +242,7 @@ function snapshot(q = new URLSearchParams()) {
     }),
     topics: d.topics,
     hnDefaults: hn.HN_DEFAULTS,
+    quoteDefaults: quote.QUOTE_DEFAULTS,
     tasks: d.tasks
       .filter((t) => (!tAcc || t.account === tAcc) && (!tType || t.type === tType) && (!tStatus || t.status === tStatus))
       .sort((a, b) => (b.startedAt || b.notBefore) - (a.startedAt || a.notBefore))

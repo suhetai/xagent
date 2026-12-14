@@ -5,7 +5,7 @@ import path from 'node:path';
 import { DATA_DIR } from './store.js';
 
 const FILE = path.join(DATA_DIR, 'llm.json');
-export const DEFAULT_MODEL = 'qwen3.8-flash';
+export const DEFAULT_MODEL = 'qwen3.8-max';
 
 export function llmConfig() {
   try {

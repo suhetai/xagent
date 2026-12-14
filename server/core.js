@@ -8,6 +8,8 @@ const MIN = 60_000;
 export const ONLINE_MS = 150_000; // 插件每 30 秒轮询一次（执行任务时每一步也会报到），2.5 分钟没消息视为离线
 
 export const rand = (a, b) => a + Math.random() * (b - a);
+// 其他模块注册的回调（避免循环 import）：quote.js 设置 quoteQuery / quoteResult
+export const hooks = {};
 // X 的加权字数：链接固定 23，CJK/emoji/全角算 2，其余算 1
 export function xLength(text) {
   const t = String(text || '').replace(/https?:\/\/\S+/g, 'x'.repeat(23));
@@ -322,6 +324,20 @@ function runRuleFor(rule, acct, now) {
     st.lastResultAt = now;
     return;
   }
+  if (rule.type === 'quote') {
+    // 引用热帖：队列里还有没发的引用帖就先不找新的；今天发帖额度满了也不找
+    if (d.posts.some((p) => p.account === acct.handle && p.source === 'quote' && ['queued', 'sending'].includes(p.status)) || todayCounts(acct.handle).post >= acct.limits.post) {
+      st.nextRunAt = now + 30 * MIN;
+      st.lastResult = '队列里还有没发的引用帖或今天发帖已满，稍后再找';
+      st.lastResultAt = now;
+      return;
+    }
+    addTask(acct.handle, 'search', { query: hooks.quoteQuery ? hooks.quoteQuery(rule) : rule.query, mode: 'top', limit: 20 }, now, { ruleId: rule.id });
+    log('info', `规则「${rule.name}」开始一轮：搜索热门帖子准备引用`, acct.handle);
+    st.lastRunAt = now;
+    st.nextRunAt = now + rand(rule.everyMinMin, Math.max(rule.everyMinMin, rule.everyMaxMin)) * MIN;
+    return;
+  }
   const c = todayCounts(acct.handle);
   const followFull = !rule.follow || c.follow >= acct.limits.follow;
   const likeFull = !rule.like || c.like >= acct.limits.like;
@@ -587,7 +603,8 @@ export function agentResult(body) {
 
   if (t.type === 'search') {
     const rule = d.rules.find((r) => r.id === t.ruleId);
-    if (body.ok && rule) scheduleEngage(rule, handle, Array.isArray(data.tweets) ? data.tweets : []);
+    if (body.ok && rule && rule.type === 'quote' && hooks.quoteResult) hooks.quoteResult(rule, handle, Array.isArray(data.tweets) ? data.tweets : []);
+    else if (body.ok && rule) scheduleEngage(rule, handle, Array.isArray(data.tweets) ? data.tweets : []);
     else if (rule) Object.assign(ruleState(rule, handle), { lastResult: '搜索失败：' + t.error, lastResultAt: now });
     t.result = { count: (data.tweets || []).length }; // 不存整份搜索结果
   }
