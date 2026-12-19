@@ -124,11 +124,45 @@ export function humanize(s) {
   return out;
 }
 
+
+// ---------- 防机械化：避开这个号最近的开头/句式，长度随机 ----------
+function recentTexts(acct, n = 12) {
+  return store.data.posts
+    .filter((p) => p.account === acct.handle && ['done', 'queued', 'sending'].includes(p.status))
+    .sort((a, b) => (b.postedAt || b.scheduleAt || 0) - (a.postedAt || a.scheduleAt || 0))
+    .slice(0, n)
+    .map((p) => (p.sentText || p.text).replace(/https?:\/\/\S+/g, '').trim());
+}
+const opening = (t) => t.replace(/\s+/g, '').slice(0, 4);
+// 返回加在 system 里的提示：最近帖子的开头不许再用 + 这次的长度档位
+export function varietyHints(acct) {
+  const recent = recentTexts(acct);
+  const opens = [...new Set(recent.map((t) => t.replace(/\s+/g, ' ').slice(0, 8)))].slice(0, 10);
+  const lens = [
+    ['很短', '一两句话，30 个字以内'],
+    ['短', '50 个字左右'],
+    ['中等', '80 个字左右'],
+    ['稍长', '110 个字左右'],
+  ];
+  const [name, desc] = lens[Math.floor(Math.random() * lens.length)];
+  return (
+    `\n这次的长度：${name}（${desc}），但不能超过字数上限。` +
+    '\n像真人随手发的，不要固定的口头禅、称呼或套路开头（比如每次都用「兄弟们」「哈哈」「说实话」开头）。' +
+    (opens.length ? `\n这个号最近的帖子是这样开头的，这次的开头和句式要明显不一样：\n${opens.map((o) => '- ' + o).join('\n')}` : '')
+  );
+}
+// 开头和最近帖子撞了（前 4 个字相同）就算太像
+export function tooSimilar(acct, text) {
+  const o = opening(text);
+  return recentTexts(acct, 15).some((t) => opening(t) === o);
+}
+
 async function write(rule, acct, story, text) {
   const persona = (acct.persona || '').trim();
   const sys =
     '你在 X（推特）上用中文发帖，把一条 Hacker News 上的科技新闻讲给普通人听。\n' +
     (persona ? `你的人设和说话口吻：${persona}\n` : '') +
+    varietyHints(acct) + '\n' +
     `写作要求：\n${rule.hnPrompt || HN_DEFAULTS.hnPrompt}\n\n只输出帖子正文，不要标题、不要解释、不要链接。`;
   const user = `新闻标题：${story.title}\n来源：${new URL(story.url).hostname}\nHN 热度：${story.score} 分，${story.descendants || 0} 条评论\n\n原文（节选）：\n${text}`;
   const limit = acct.maxChars || 280;
@@ -142,6 +176,9 @@ async function write(rule, acct, story, text) {
         { role: 'user', content: `太长了（按 X 计算 ${core.xLength(out)}，上限 ${limit}，中文算 2）。保持口吻和小错误，压缩到 100 个汉字以内重写。只输出正文。` },
       ]),
     );
+  }
+  if (out && !/^\s*SKIP\s*$/i.test(out) && tooSimilar(acct, out)) {
+    out = clean(await chat([{ role: 'system', content: sys }, { role: 'user', content: user }, { role: 'assistant', content: out }, { role: 'user', content: '开头和你最近发的帖子太像了，换一种完全不同的开头和句式重写。只输出正文。' }]));
   }
   if (/^\s*SKIP\s*$/i.test(out)) throw Object.assign(new Error('AI 判断是政治/争议类新闻，跳过'), { skip: true });
   if (!out) throw new Error('AI 返回为空');

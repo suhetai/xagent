@@ -7,6 +7,19 @@ import { DATA_DIR } from './store.js';
 const FILE = path.join(DATA_DIR, 'llm.json');
 export const DEFAULT_MODEL = 'qwen3.8-max';
 
+// 账号欠费/被拒时先停 30 分钟，不要每条评论都去撞一次、刷满日志
+let blockedUntil = 0, blockedMsg = '';
+function checkBlocked() {
+  if (Date.now() < blockedUntil) throw new Error('AI 接口暂停中：' + blockedMsg);
+}
+function noteFailure(status, text) {
+  if (/overdue|Access denied|Arrearage|insufficient|quota/i.test(text)) {
+    blockedUntil = Date.now() + 30 * 60_000;
+    blockedMsg = /overdue|Arrearage/i.test(text) ? '阿里云账号欠费（overdue-payment），请充值后恢复' : `HTTP ${status} 账号被拒绝`;
+  }
+}
+export const aiStatus = () => ({ blocked: Date.now() < blockedUntil, until: blockedUntil, msg: blockedMsg });
+
 export function llmConfig() {
   try {
     return JSON.parse(fs.readFileSync(FILE, 'utf8'));
@@ -52,6 +65,7 @@ function clean(raw, prompt, maxChars) {
 export async function genReply({ prompt, tweetText, maxChars = 30 }) {
   const c = llmConfig();
   if (!c.baseURL || !c.apiKey) throw new Error('未配置 AI 接口（控制台「设置」页）');
+  checkBlocked();
   const r = await fetch(c.baseURL.replace(/\/$/, '') + '/chat/completions', {
     method: 'POST',
     headers: { authorization: 'Bearer ' + c.apiKey, 'content-type': 'application/json' },
@@ -74,7 +88,10 @@ export async function genReply({ prompt, tweetText, maxChars = 30 }) {
     }),
   });
   const text = await r.text();
-  if (!r.ok) throw new Error(`AI 接口 HTTP ${r.status}: ${text.slice(0, 200)}`);
+  if (!r.ok) {
+    noteFailure(r.status, text);
+    throw new Error(`AI 接口 HTTP ${r.status}: ${text.slice(0, 200)}`);
+  }
   let j;
   try {
     j = JSON.parse(text);
@@ -93,6 +110,7 @@ export function looksLikeInstruction(s) {
 export async function chat(messages, { maxTokens = 600, temperature = 0.9, model } = {}) {
   const c = llmConfig();
   if (!c.baseURL || !c.apiKey) throw new Error('未配置 AI 接口（控制台「设置」页）');
+  checkBlocked();
   const r = await fetch(c.baseURL.replace(/\/$/, '') + '/chat/completions', {
     method: 'POST',
     headers: { authorization: 'Bearer ' + c.apiKey, 'content-type': 'application/json' },
@@ -100,7 +118,10 @@ export async function chat(messages, { maxTokens = 600, temperature = 0.9, model
     body: JSON.stringify({ model: model || c.model || DEFAULT_MODEL, temperature, max_tokens: maxTokens, enable_thinking: false, messages }),
   });
   const text = await r.text();
-  if (!r.ok) throw new Error(`AI 接口 HTTP ${r.status}: ${text.slice(0, 200)}`);
+  if (!r.ok) {
+    noteFailure(r.status, text);
+    throw new Error(`AI 接口 HTTP ${r.status}: ${text.slice(0, 200)}`);
+  }
   const j = JSON.parse(text);
   return String(j.choices?.[0]?.message?.content || '').replace(/<think>[\s\S]*?<\/think>/g, '').trim();
 }

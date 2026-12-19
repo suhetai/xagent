@@ -4,7 +4,7 @@
 import { store } from './store.js';
 import * as core from './core.js';
 import { chat } from './llm.js';
-import { humanize } from './hn.js';
+import { humanize, varietyHints, tooSimilar } from './hn.js';
 
 export const QUOTE_DEFAULTS = {
   quoteKeywords: '(AI OR LLM OR Claude OR OpenAI OR ChatGPT OR Gemini OR Qwen OR DeepSeek OR Anthropic OR 大模型 OR 人工智能)',
@@ -14,7 +14,7 @@ export const QUOTE_DEFAULTS = {
   quoteExclude: 'Trump|Biden|election|war|military|police|lawsuit|court|FBI|arrest|scam|fraud|politic|总统|选举|战争|政府|起诉|诈骗',
   quotePrompt:
     '你要引用一条 X 上的热门帖子，写一段自己的看法发出去（原帖会以引用卡片显示在下面，所以不用复述全部内容）。\n' +
-    '先用一句话点出原帖在说什么（开头别用「原帖」两个字，换着说：这个/刷到/有人说/看到…），再说你自己的看法：认同、补充、质疑或者联想到的事都行，要有自己的态度，别空泛夸。\n' +
+    '可以先点一下原帖在说什么，也可以直接说你的看法或感受（别用「原帖」两个字开头）；结构别每次一样：认同、补充、质疑或者联想到的事都行，要有自己的态度，别空泛夸。\n' +
     '自然地写成一到两段，口语化，不要 emoji，不要话题标签，不要 @ 人，不要链接。\n' +
     '只依据原帖内容，不要编造原帖没有的事实或数字。\n' +
     '中文控制在 80 个字左右，最多不超过 100 个字。\n' +
@@ -52,12 +52,16 @@ async function write(rule, acct, tw, url) {
   const sys =
     '你在 X（推特）上用中文发帖。\n' +
     (persona ? `你的人设和说话口吻：${persona}\n` : '') +
+    varietyHints(acct) + '\n' +
     `写作要求：\n${rule.quotePrompt || QUOTE_DEFAULTS.quotePrompt}\n\n只输出帖子正文。`;
   const user = `要引用的原帖（作者 ${tw.name} @${tw.author}，${tw.likes} 赞，${tw.views} 浏览）：\n\n${tw.text.slice(0, 2000)}`;
   const limit = acct.maxChars || 280;
   const room = limit - 25; // 末尾链接算 23 + 两个换行
   let out = clean(await chat([{ role: 'system', content: sys }, { role: 'user', content: user }], { maxTokens: 400 }));
   if (/^\s*SKIP\s*$/i.test(out)) return null;
+  if (tooSimilar(acct, out)) {
+    out = clean(await chat([{ role: 'system', content: sys }, { role: 'user', content: user }, { role: 'assistant', content: out }, { role: 'user', content: '开头和你最近发的帖子太像了，换一种完全不同的开头和句式重写。只输出正文。' }], { maxTokens: 400 }));
+  }
   for (let i = 0; i < 2 && core.xLength(out) > room; i++) {
     out = clean(
       await chat([
