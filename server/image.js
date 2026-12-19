@@ -50,11 +50,16 @@ async function generate(p) {
     '--disable-watermark', 'true',
     '--prompt', img.prompt + STYLE,
   ];
-  const plan = await cli([...args, '--dry-run']);
+  // 已经下过单（上次轮询中断）：只继续查结果，不重复扣积分
+  let plan = { price: { credits: img.credits ?? MAX_PRICE } };
+  if (!img.postId) {
+  plan = await cli([...args, '--dry-run']);
   if (!plan.ready) throw new Error('DomoAI 计划不可用：' + JSON.stringify(plan.validation?.issues || plan.missing_fields).slice(0, 150));
   if ((plan.price?.credits ?? 99) > MAX_PRICE) throw new Error(`价格变成了 ${plan.price?.credits} 积分，超过 ${MAX_PRICE}，未生成`);
   const created = await cli([...args, '--confirm', '--plan-digest', plan.plan_digest]);
   img.postId = created.post_id;
+  img.credits = plan.price.credits;
+  }
   img.status = 'generating';
   store.save();
   for (let i = 0; i < 40; i++) {
@@ -74,7 +79,7 @@ async function generate(p) {
       img.credits = plan.price.credits;
       return;
     }
-    if (s.outcome && s.outcome !== 'pending' && s.outcome !== 'running') throw new Error(`DomoAI 生成失败（${s.outcome}${s.refunded ? '，已退积分' : ''}）`);
+    if (/fail|cancel|reject|error/i.test(s.outcome || '') || /FAIL|CANCEL/.test(s.status || '')) throw new Error(`DomoAI 生成失败（${s.outcome}${s.refunded ? '，已退积分' : ''}）`);
   }
   throw new Error('DomoAI 生成超时');
 }
