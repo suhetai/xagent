@@ -107,6 +107,38 @@
   const FOLLOWING_RE = /following|unfollow|pending|正在关注|已关注|取消关注|已请求|已申請/i;
   const FOLLOW_RE = /follow|关注|回关|關注/i;
 
+  // 上传配图：把图片塞进发帖框所在表单的文件输入框，等预览出现
+  function composerScope(ed) {
+    let scope = ed.closest('[role="dialog"]') || ed.closest('form');
+    if (!scope) {
+      scope = ed;
+      for (let i = 0; i < 8 && scope.parentElement; i++) scope = scope.parentElement;
+    }
+    return scope;
+  }
+  const previewCount = (scope) =>
+    $$('img', scope).filter((x) => /^blob:|^data:/.test(x.getAttribute('src') || '')).length +
+    $$('[data-testid="attachments"] img, [aria-label="Remove media"], [aria-label="删除媒体"], [aria-label="移除媒体"]', scope).length;
+  async function attachImage(ed, img) {
+    const scope = composerScope(ed);
+    const input = $('input[type="file"]', scope) || $('[data-testid="fileInput"]', scope) || $('input[type="file"]');
+    if (!input) return fail('IMAGE_INPUT_NOT_FOUND');
+    const bin = atob(img.b64);
+    const buf = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);
+    const file = new File([buf], img.name || 'photo.png', { type: img.type || 'image/png' });
+    const before = previewCount(scope);
+    const dt = new DataTransfer();
+    dt.items.add(file);
+    input.files = dt.files;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    const ok = await waitFor(() => previewCount(scope) > before, 30000, 500);
+    if (!ok) return fail('IMAGE_NOT_ATTACHED');
+    await sleep(rand(1500, 3000)); // 等上传进度走完
+    return { ok: true };
+  }
+
   // 帖子：<article>，含形如 /用户名/status/数字 的链接（新界面没有 <time>，时间是链接文字；/analytics 之类带后缀的不算）
   function statusLinks(art) {
     return $$('a[href*="/status/"]', art)
@@ -381,7 +413,7 @@
       return ok ? { ok: true, followed: true } : fail('FOLLOW_NOT_CONFIRMED', toast());
     },
 
-    async post(text) {
+    async post(text, img = null) {
       // 优先找弹窗里的发帖框（/compose/post），找不到再找页面上的（首页顶部输入框）。
       // 不能只看第一个弹窗：新号常有欢迎/提示弹窗叠在上面
       const find = () => $$('[role="dialog"]').map((d) => editor(d)).find(Boolean) || editor(document);
@@ -392,7 +424,11 @@
       ed.click();
       if (!(await insertText(ed, text))) return fail('TEXT_INSERT_FAILED');
       await sleep(rand(1000, 2500));
-      const btn = await waitFor(() => enabledBtn('[data-testid="tweetButton"]') || enabledBtn('[data-testid="tweetButtonInline"]') || actionBtn(ed, POST_WORDS), 6000);
+      if (img) {
+        const r = await attachImage(ed, img);
+        if (!r.ok) return r;
+      }
+      const btn = await waitFor(() => enabledBtn('[data-testid="tweetButton"]') || enabledBtn('[data-testid="tweetButtonInline"]') || actionBtn(ed, POST_WORDS), img ? 30000 : 6000);
       if (!btn) return fail('POST_BUTTON_DISABLED', '可能超出字数限制');
       await click(btn);
       const done = await waitFor(() => {

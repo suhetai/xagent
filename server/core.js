@@ -394,7 +394,9 @@ export function tick() {
     const offHours = !inActiveHours(acct);
     if (d.tasks.some((t) => t.account === acct.handle && t.type === 'post' && ACTIVE.has(t.status))) continue;
     if (todayCounts(acct.handle).post >= acct.limits.post) continue;
-    const queued = d.posts.filter((p) => p.account === acct.handle && p.status === 'queued' && (!offHours || (p.scheduleAt && !p.autoSchedule)));
+    // 配图还在生成的帖子先不发（生成失败或今天额度满了就不带图发）
+    const imgWaiting = (p) => p.image && ['pending', 'generating'].includes(p.image.status);
+    const queued = d.posts.filter((p) => p.account === acct.handle && p.status === 'queued' && !imgWaiting(p) && (!offHours || (p.scheduleAt && !p.autoSchedule)));
     let p = queued.filter((x) => x.scheduleAt && x.scheduleAt <= now).sort((a, b) => a.scheduleAt - b.scheduleAt)[0];
     const plan = acct.postPlan;
     if (!p && plan.enabled && !offHours) {
@@ -407,7 +409,7 @@ export function tick() {
     if (p) {
       p.status = 'sending';
       p.sentText = renderText(acct, p.text, now); // {day} 等占位符在发送时才替换
-      addTask(acct.handle, 'post', { text: p.sentText, postId: p.id }, now, { postId: p.id });
+      addTask(acct.handle, 'post', { text: p.sentText, postId: p.id, image: p.image?.status === 'ready' ? `/media/${p.image.file}` : null }, now, { postId: p.id });
     }
   }
 

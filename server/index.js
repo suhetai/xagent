@@ -8,6 +8,7 @@ import * as core from './core.js';
 import * as llm from './llm.js';
 import * as hn from './hn.js';
 import * as quote from './quote.js';
+import * as image from './image.js';
 
 store.load();
 core.upgradeAccounts();
@@ -162,7 +163,17 @@ function addPosts(i) {
   if (!store.data.accounts[account]) bad(`账号 ${account || '(空)'} 不存在`);
   // items: [{ text, topicId?, style? }]；兼容 texts: [...] / text
   const raw = Array.isArray(i.items) ? i.items : (Array.isArray(i.texts) ? i.texts : [i.text]).map((text) => ({ text }));
-  const items = raw.map((x) => ({ text: str(x?.text, '', 25000).trim(), topicId: str(x?.topicId, null, 40), style: str(x?.style, '', 20) })).filter((x) => x.text);
+  const items = raw
+    .map((x) => ({
+      text: str(x?.text, '', 25000).trim(),
+      topicId: str(x?.topicId, null, 40),
+      style: str(x?.style, '', 20),
+      // 配图：{ prompt, orientation }，服务端用 DomoAI 生成
+      image: x?.image && typeof x.image.prompt === 'string' && x.image.prompt.trim()
+        ? { prompt: x.image.prompt.trim().slice(0, 1000), orientation: ['PORTRAIT_3X4', 'SQUARE', 'LANDSCAPE_4X3', 'PORTRAIT', 'LANDSCAPE'].includes(x.image.orientation) ? x.image.orientation : 'PORTRAIT_3X4', status: 'pending' }
+        : null,
+    }))
+    .filter((x) => x.text);
   if (!items.length) bad('帖子内容为空');
   // X 字数：中文/全角算 2，链接固定算 23；账号可设 maxChars（蓝 V 长文可调高），默认 280
   const limit = store.data.accounts[account].maxChars || 280;
@@ -188,6 +199,7 @@ function addPosts(i) {
       topicId: topic ? topic.id : null,
       topicText: topic ? topic.text : '',
       style: x.style,
+      image: x.image,
       scheduleAt,
       autoSchedule: auto,
       status: 'queued',
@@ -231,7 +243,7 @@ function snapshot(q = new URLSearchParams()) {
   return {
     now: Date.now(),
     extVersion: extVersion(), // 仓库里最新的插件版本，用来标出没更新的 Agent
-    config: { taskExpireMinutes: d.config.taskExpireMinutes, pauseHoursOnFatal: d.config.pauseHoursOnFatal },
+    config: { taskExpireMinutes: d.config.taskExpireMinutes, pauseHoursOnFatal: d.config.pauseHoursOnFatal, imageDailyMax: d.config.imageDailyMax ?? image.IMAGE_DEFAULTS.dailyMax },
     agents: Object.values(d.agents).map((g) => ({ ...g, online: Date.now() - g.lastSeen < core.ONLINE_MS })),
     accounts,
     rules: d.rules.map((r) => ({ ...r, activeAccounts: core.ruleAccounts(r) })),
@@ -271,6 +283,7 @@ route('PATCH', '/api/config', ({ body }) => {
   const c = store.data.config;
   c.taskExpireMinutes = num(body.taskExpireMinutes, c.taskExpireMinutes, 10, 7 * 24 * 60);
   c.pauseHoursOnFatal = num(body.pauseHoursOnFatal, c.pauseHoursOnFatal, 0, 24 * 7);
+  if (body.imageDailyMax !== undefined) c.imageDailyMax = Math.round(num(body.imageDailyMax, c.imageDailyMax ?? image.IMAGE_DEFAULTS.dailyMax, 0, 500));
   return { ok: true };
 });
 
@@ -494,6 +507,14 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-frame-options': 'DENY' });
       return res.end(html);
     }
+    // 配图文件：文件名只允许 <帖子id>.png（不需要 token，方便 <img> 预览和插件取图；服务只监听本机）
+    const mm = req.method === 'GET' && url.pathname.match(/^\/media\/([a-z0-9]+\.png)$/);
+    if (mm) {
+      const f = path.join(image.MEDIA_DIR, mm[1]);
+      if (!fs.existsSync(f)) throw new HttpError(404, 'no media');
+      res.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'max-age=86400' });
+      return res.end(fs.readFileSync(f));
+    }
     if (req.method === 'GET' && url.pathname === '/favicon.svg') {
       res.writeHead(200, { 'content-type': 'image/svg+xml', 'cache-control': 'max-age=86400' });
       return res.end(fs.readFileSync(path.join(import.meta.dirname, 'ui', 'favicon.svg')));
@@ -522,6 +543,7 @@ setInterval(() => {
   try {
     core.tick();
     hn.tick();
+    image.tick();
   } catch (e) {
     console.error('tick error', e);
   }

@@ -287,17 +287,35 @@ async function execTask(tabId, t, guard, ctx) {
   }
 
   if (t.type === 'post') {
+    // 配图：从控制服务取图片，转成 base64 交给页面脚本上传
+    let img = null;
+    if (p.image) {
+      const c = await cfg();
+      const resp = await fetch(c.serverUrl.replace(/\/$/, '') + p.image, { signal: AbortSignal.timeout(30000) });
+      if (!resp.ok) return { ok: false, error: `IMAGE_FETCH_FAILED: HTTP ${resp.status}` };
+      const bytes = new Uint8Array(await resp.arrayBuffer());
+      let bin = '';
+      for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+      img = { b64: btoa(bin), type: resp.headers.get('content-type') || 'image/png', name: p.image.split('/').pop() };
+    }
     await go('https://x.com/compose/post');
     // 点下发送后就不能撤回了，所以这之后不再检查停止
-    let r = await page(tabId, 'post', p.text);
+    let r = await page(tabId, 'post', p.text, img);
     if (!r.ok && /^COMPOSER_NOT_FOUND/.test(r.error)) {
       // 发帖弹窗没出来（还没输入任何内容，不会重复发）：换到首页用顶部输入框再试一次
       const first = r.error;
       await go('https://x.com/home');
-      r = await page(tabId, 'post', p.text);
+      r = await page(tabId, 'post', p.text, img);
       if (!r.ok) r = { ...r, error: `${r.error}（首页重试也失败；第一次：${first}）` };
     }
-    return r.ok ? { ok: true, data: { url: r.url } } : r;
+    if (!r.ok && img && /^IMAGE_/.test(r.error)) {
+      // 图片传不上去（还没点发送）：不带图重发一次，别让整条帖子失败
+      const imgErr = r.error;
+      await go('https://x.com/compose/post');
+      r = await page(tabId, 'post', p.text, null);
+      if (r.ok) return { ok: true, data: { url: r.url, imageError: imgErr } };
+    }
+    return r.ok ? { ok: true, data: { url: r.url, withImage: !!img } } : r;
   }
 
   if (t.type === 'engage') {
