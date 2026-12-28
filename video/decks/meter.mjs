@@ -42,7 +42,7 @@ h1{font-size:92px;line-height:1.22;font-weight:700}h2{font-size:66px;line-height
         const q = k === 3 || k === 6;
         return `<div class="day ${q ? 'q' : ''} up" style="--d:${(0.5 + k * 0.1).toFixed(2)}"><div class="bars">${day(k).map((v) => `<i style="height:${v * 9}%"></i>`).join('')}</div><b>第 ${k + 1} 天${q ? '　？' : ''}</b></div>`; }).join('')}</div>` },
     { say: '两天一共四十八个小时。被抽查的七份答案，每一份都至少猜对了四十六个。',
-      html: `<div><h2 class="up">抽查 7 份答案<br>每份至少猜对</h2><div class="big up" style="--d:.5"><span class="y" data-count="46" data-d="4.7">0</span><small> / 48 小时</small></div><div class="src fade" style="--d:5.6">对照：只用一条简单的用电阈值来猜<br>能对 42 个</div></div>
+      html: `<div><h2 class="up">抽查 7 份答案<br>每份至少猜对</h2><div class="big up" style="--d:4.5"><span class="y" data-count="46" data-d="4.7">0</span><small> / 48 小时</small></div><div class="src fade" style="--d:5.6">对照：只用一条简单的用电阈值来猜<br>能对 42 个</div></div>
 <div class="cells">${Array.from({ length: 48 }, (_, k) => `<i class="pop ${wrong.has(k) ? 'x' : ''}" style="--d:${(0.8 + k * 0.045).toFixed(2)}"></i>`).join('')}</div>` },
     { say: '有意思的是，按评分规则，这些答案全算零分。因为要求一个小时都不能错。',
       html: `<div><h2 class="up">按评分规则<br>错一个小时<br>就不给分</h2><h2 class="fade dim" style="--d:5;margin-top:56px;font-size:50px">没拿到分<br>但你的作息已经露出来了</h2></div><div><div class="stamp">0 分</div></div>` },
