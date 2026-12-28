@@ -205,11 +205,13 @@ async function navigate(tabId, url) {
 
 async function page(tabId, name, ...args) {
   try {
-    return await withTimeout(pageRaw(tabId, name, ...args), 120_000, 'PAGE_TIMEOUT');
+    // 带视频的发帖要等上传，放宽到 5.5 分钟：提前判超时的话页面里还会继续点发送，变成「报失败却发出去了」
+    const isVideo = name === 'post' && /^video\//.test(args[1]?.type || '');
+    return await withTimeout(pageRaw(tabId, name, ...args), isVideo ? 330_000 : 120_000, 'PAGE_TIMEOUT');
   } catch (e) {
     if (e?.message === 'PAGE_TIMEOUT') {
       const env = await envInfo(tabId);
-      return { ok: false, error: `PAGE_TIMEOUT: 页面 2 分钟无响应（窗口${env.windowState === 'minimized' ? '已最小化' : '状态 ' + env.windowState}${env.tabFrozen ? '，标签被冻结' : ''}）` };
+      return { ok: false, error: `PAGE_TIMEOUT: 页面长时间无响应（窗口${env.windowState === 'minimized' ? '已最小化' : '状态 ' + env.windowState}${env.tabFrozen ? '，标签被冻结' : ''}）` };
     }
     return { ok: false, error: 'EXCEPTION: ' + (e?.message || e) };
   }
@@ -287,16 +289,17 @@ async function execTask(tabId, t, guard, ctx) {
   }
 
   if (t.type === 'post') {
-    // 配图：从控制服务取图片，转成 base64 交给页面脚本上传
+    // 配图/视频：从控制服务取文件，转成 base64 交给页面脚本上传（有视频就只传视频）
     let img = null;
-    if (p.image) {
+    const media = p.video || p.image;
+    if (media) {
       const c = await cfg();
-      const resp = await fetch(c.serverUrl.replace(/\/$/, '') + p.image, { signal: AbortSignal.timeout(30000) });
-      if (!resp.ok) return { ok: false, error: `IMAGE_FETCH_FAILED: HTTP ${resp.status}` };
+      const resp = await fetch(c.serverUrl.replace(/\/$/, '') + media, { signal: AbortSignal.timeout(p.video ? 90000 : 30000) });
+      if (!resp.ok) return { ok: false, error: `${p.video ? 'VIDEO' : 'IMAGE'}_FETCH_FAILED: HTTP ${resp.status}` };
       const bytes = new Uint8Array(await resp.arrayBuffer());
       let bin = '';
       for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-      img = { b64: btoa(bin), type: resp.headers.get('content-type') || 'image/png', name: p.image.split('/').pop() };
+      img = { b64: btoa(bin), type: resp.headers.get('content-type') || 'image/png', name: media.split('/').pop() };
     }
     await go('https://x.com/compose/post');
     // 点下发送后就不能撤回了，所以这之后不再检查停止
@@ -315,7 +318,8 @@ async function execTask(tabId, t, guard, ctx) {
       r = await page(tabId, 'post', p.text, null);
       if (r.ok) return { ok: true, data: { url: r.url, imageError: imgErr } };
     }
-    return r.ok ? { ok: true, data: { url: r.url, withImage: !!img } } : r;
+    // 视频传不上去不退成纯文字：这类帖子是为视频写的，直接报失败让用户处理
+    return r.ok ? { ok: true, data: { url: r.url, withImage: !!img && !p.video, withVideo: !!p.video } } : r;
   }
 
   if (t.type === 'engage') {

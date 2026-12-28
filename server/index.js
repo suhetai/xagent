@@ -172,12 +172,21 @@ function addPosts(i) {
       image: x?.image && typeof x.image.prompt === 'string' && x.image.prompt.trim()
         ? { prompt: x.image.prompt.trim().slice(0, 1000), orientation: ['PORTRAIT_3X4', 'SQUARE', 'LANDSCAPE_4X3', 'PORTRAIT', 'LANDSCAPE'].includes(x.image.orientation) ? x.image.orientation : 'PORTRAIT_3X4', status: 'pending' }
         : null,
+      // 视频：data/videos 里的文件名，如 meter.mp4
+      video: str(x?.video, null, 80),
+      // 长文：这一条按蓝 V 长文算字数，不改账号默认上限（免得自动生成的帖子也跟着变长）
+      long: !!x?.long,
     }))
     .filter((x) => x.text);
   if (!items.length) bad('帖子内容为空');
   // X 字数：中文/全角算 2，链接固定算 23；账号可设 maxChars（蓝 V 长文可调高），默认 280
-  const limit = store.data.accounts[account].maxChars || 280;
   for (const [k, x] of items.entries()) {
+    const limit = x.long ? 25000 : store.data.accounts[account].maxChars || 280;
+    if (x.video) {
+      const f = core.videoFile(x.video);
+      if (!f) bad(`第 ${k + 1} 条的视频 ${x.video} 不存在（要放在 data/videos/）`);
+      if (fs.statSync(f).size > 30 * 1024 * 1024) bad(`第 ${k + 1} 条的视频超过 30MB，插件传不了`);
+    }
     const n = core.xLength(x.text);
     if (n > limit) bad(`第 ${k + 1} 条超出字数：${n}/${limit}（中文算 2，链接算 23），整批未添加`);
   }
@@ -199,7 +208,9 @@ function addPosts(i) {
       topicId: topic ? topic.id : null,
       topicText: topic ? topic.text : '',
       style: x.style,
-      image: x.image,
+      image: x.video ? null : x.image,
+      video: x.video,
+      long: x.long,
       scheduleAt,
       autoSchedule: auto,
       status: 'queued',
@@ -376,7 +387,7 @@ route('PATCH', '/api/posts/:id', ({ params, body }) => {
   const p = post(params);
   if (p.status === 'sending' || p.status === 'done') bad('发送中/已发送的帖子不能修改');
   if (typeof body.text === 'string' && body.text.trim()) {
-    const lim = store.data.accounts[p.account]?.maxChars || 280;
+    const lim = p.long ? 25000 : store.data.accounts[p.account]?.maxChars || 280;
     const n = core.xLength(body.text.trim());
     if (n > lim) bad(`超出字数：${n}/${lim}（中文算 2，链接算 23）`);
     p.text = body.text.trim().slice(0, 25000);
@@ -514,6 +525,13 @@ const server = http.createServer(async (req, res) => {
       if (!fs.existsSync(f)) throw new HttpError(404, 'no media');
       res.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'max-age=86400' });
       return res.end(fs.readFileSync(f));
+    }
+    const vm = req.method === 'GET' && url.pathname.match(/^\/video\/([\w-]+\.mp4)$/);
+    if (vm) {
+      const f = core.videoFile(vm[1]);
+      if (!f) throw new HttpError(404, 'no video');
+      res.writeHead(200, { 'content-type': 'video/mp4', 'content-length': fs.statSync(f).size });
+      return fs.createReadStream(f).pipe(res);
     }
     if (req.method === 'GET' && url.pathname === '/favicon.svg') {
       res.writeHead(200, { 'content-type': 'image/svg+xml', 'cache-control': 'max-age=86400' });

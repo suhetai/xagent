@@ -118,11 +118,20 @@
   }
   const previewCount = (scope) =>
     $$('img', scope).filter((x) => /^blob:|^data:/.test(x.getAttribute('src') || '')).length +
+    $$('video', scope).length +
     $$('[data-testid="attachments"] img, [aria-label="Remove media"], [aria-label="删除媒体"], [aria-label="移除媒体"]', scope).length;
+  // 视频上传/转码进度：只看输入框以外、文字很短的元素，免得把正文里的「上传中」当成进度
+  const uploadBusy = (scope, ed) =>
+    $$('span,div,p', scope).some((e) => !e.children.length && !ed.contains(e) && !e.contains(ed) && /^(uploading|processing|正在上传|上传中|正在处理|处理中)/i.test(txt(e).trim()) && txt(e).trim().length < 40);
+  const uploadError = (scope, ed) => {
+    const e = $$('span,div,p', scope).find((x) => !x.children.length && !ed.contains(x) && txt(x).length < 120 && /upload failed|failed to upload|media.*(failed|could not)|上传失败|无法上传|无法处理/i.test(txt(x)));
+    return e ? txt(e).trim() : '';
+  };
   async function attachImage(ed, img) {
     const scope = composerScope(ed);
     const input = $('input[type="file"]', scope) || $('[data-testid="fileInput"]', scope) || $('input[type="file"]');
-    if (!input) return fail('IMAGE_INPUT_NOT_FOUND');
+    const isVideo = /^video\//.test(img.type || '');
+    if (!input) return fail(isVideo ? 'VIDEO_INPUT_NOT_FOUND' : 'IMAGE_INPUT_NOT_FOUND');
     const bin = atob(img.b64);
     const buf = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);
@@ -134,7 +143,19 @@
     input.dispatchEvent(new Event('input', { bubbles: true }));
     input.dispatchEvent(new Event('change', { bubbles: true }));
     const ok = await waitFor(() => previewCount(scope) > before, 30000, 500);
-    if (!ok) return fail('IMAGE_NOT_ATTACHED');
+    if (!ok) return fail(isVideo ? 'VIDEO_NOT_ATTACHED' : 'IMAGE_NOT_ATTACHED', isVideo ? toast() : '');
+    if (isVideo) {
+      // 等上传完：连续 5 秒没有「上传中」提示、发送按钮可点，才算好
+      let calm = 0;
+      const ready = await waitFor(() => {
+        if (uploadError(scope, ed)) return 'ERR';
+        const btn = enabledBtn('[data-testid="tweetButton"]') || enabledBtn('[data-testid="tweetButtonInline"]') || actionBtn(ed, POST_WORDS);
+        calm = !uploadBusy(scope, ed) && btn && previewCount(scope) > before ? calm + 1 : 0;
+        return calm >= 5;
+      }, 150000, 1000);
+      if (ready === 'ERR') return fail('VIDEO_UPLOAD_FAILED', uploadError(scope, ed));
+      if (!ready) return fail('VIDEO_UPLOAD_TIMEOUT', '上传没完成，或正文超出这个号的字数上限（长文需要蓝 V）');
+    }
     await sleep(rand(1500, 3000)); // 等上传进度走完
     return { ok: true };
   }
@@ -434,7 +455,7 @@
       const done = await waitFor(() => {
         // 看刚才输入的那个框：被清空或随弹窗消失 = 发出去了（不能随便找一个框，首页还有个空的输入框）
         return !ed.isConnected || !edText(ed).trim();
-      }, 15000);
+      }, img && /^video\//.test(img.type || '') ? 60000 : 15000);
       const lim = limitHit();
       if (lim) return fail('RATE_LIMITED', lim);
       if (!done) return fail('POST_NOT_CONFIRMED', toast());

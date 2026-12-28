@@ -1,7 +1,7 @@
 // 调度核心：把「规则 / 发帖计划」拆成原子任务，按账号限频、限额后分发给插件 Agent。
 import fs from 'node:fs';
 import path from 'node:path';
-import { store } from './store.js';
+import { store, DATA_DIR } from './store.js';
 import { genReply, looksLikeInstruction } from './llm.js';
 
 const MIN = 60_000;
@@ -396,7 +396,7 @@ export function tick() {
     if (todayCounts(acct.handle).post >= acct.limits.post) continue;
     // 配图还在生成的帖子先不发（生成失败或今天额度满了就不带图发）
     const imgWaiting = (p) => p.image && ['pending', 'generating'].includes(p.image.status);
-    const queued = d.posts.filter((p) => p.account === acct.handle && p.status === 'queued' && !imgWaiting(p) && (!offHours || (p.scheduleAt && !p.autoSchedule)));
+    const queued = d.posts.filter((p) => p.account === acct.handle && p.status === 'queued' && !imgWaiting(p) && !(p.video && !canPostVideo(acct.handle)) && (!offHours || (p.scheduleAt && !p.autoSchedule)));
     let p = queued.filter((x) => x.scheduleAt && x.scheduleAt <= now).sort((a, b) => a.scheduleAt - b.scheduleAt)[0];
     const plan = acct.postPlan;
     if (!p && plan.enabled && !offHours) {
@@ -409,12 +409,28 @@ export function tick() {
     if (p) {
       p.status = 'sending';
       p.sentText = renderText(acct, p.text, now); // {day} 等占位符在发送时才替换
-      addTask(acct.handle, 'post', { text: p.sentText, postId: p.id, image: p.image?.status === 'ready' ? `/media/${p.image.file}` : null }, now, { postId: p.id });
+      addTask(acct.handle, 'post', { text: p.sentText, postId: p.id, image: p.image?.status === 'ready' ? `/media/${p.image.file}` : null, video: p.video ? `/video/${p.video}` : null }, now, { postId: p.id });
     }
   }
 
   prune();
   store.save();
+}
+
+// 上传视频要插件 0.6.0 以上；旧插件会忽略视频只发文字，所以没更新前先不派发
+function canPostVideo(handle) {
+  const gs = Object.values(store.data.agents).filter((g) => g.handle === handle && Date.now() - (g.lastSeen || 0) < 5 * MIN);
+  return gs.length > 0 && gs.every((g) => {
+    const [a, b] = String(g.version || '0').split('.').map(Number);
+    return a > 0 || b >= 6;
+  });
+}
+
+// data/videos 里的视频文件；文件名只允许字母数字下划线和短横线
+export function videoFile(name) {
+  if (!/^[\w-]+\.mp4$/.test(name || '')) return null;
+  const f = path.join(DATA_DIR, 'videos', name);
+  return fs.existsSync(f) ? f : null;
 }
 
 function prune() {
