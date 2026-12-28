@@ -127,7 +127,7 @@ sh('ffmpeg', ['-y', '-v', 'error', ...tl.flatMap((_, i) => ['-i', path.join(work
 // ---------- 画面：按帧切成几段并行渲染，再无损拼接 ----------
 const mp4 = path.join(outDir, name + '.mp4');
 const frames = Math.ceil(total * FPS);
-const JOBS = Math.max(1, Math.min(4, +(process.env.JOBS || 3)));
+const JOBS = Math.max(1, Math.min(6, +(process.env.JOBS || 5)));
 async function segment(k) {
   const from = Math.floor((frames * k) / JOBS), to = Math.floor((frames * (k + 1)) / JOBS);
   const pg = k === 0 ? page : await browser.newPage({ viewport: { width: W, height: H } });
