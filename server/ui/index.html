@@ -198,6 +198,7 @@
       <label>每日评论上限</label><input type="number" name="reply" min="0">
       <label>每日发帖上限</label><input type="number" name="post" min="0">
       <label>人设口吻</label><textarea name="persona" style="min-height:64px" placeholder="AI 写帖（HN 总结等）时用的说话风格，例如：理性冷静的上班族，说话有条理，带点冷幽默"></textarea>
+      <label>蓝 V</label><div><input type="checkbox" name="premium"> <span class="mut">勾上才能发超过 280 的长文；没勾的号一律限 280</span></div>
       <label>单条字数上限</label><div><input type="number" name="maxChars" min="50"> <span class="mut">X 加权字数（中文算 2，链接算 23），普通号 280</span></div>
       <label>自动排期间隔</label><div><input type="number" name="a0" min="10"> ~ <input type="number" name="a1" min="10"> 分钟 <span class="mut">Claude 写的帖子按这个随机间隔排时间</span></div>
       <label>开始玩 X 的日期</label><div><input type="text" name="startDate" placeholder="YYYY-MM-DD" style="width:120px"> <span class="mut">帖子里的 {day} 发送时换成第几天</span></div>
@@ -320,7 +321,7 @@ function render() {
     const pp = `<b style="color:${low ? 'var(--r)' : 'inherit'}">${a.queuedPosts} 条</b>${low ? ' <span class="tag r">该补了</span>' : ''}
       <div class="mut">下一条 ${a.nextPostAt ? rel(a.nextPostAt) : '-'} · 排到 ${a.lastScheduledAt ? fmt(a.lastScheduledAt) : '-'}</div>
       <div class="mut">间隔 ${a.autoPost.minGapMin}~${a.autoPost.maxGapMin} 分钟${a.dayToday ? ' · 今天第 ' + a.dayToday + ' 天' : ''}</div>`;
-    return `<tr><td>${who(a.handle, `<b>@${esc(a.displayHandle || a.handle)}</b>`)}</td><td>${st}</td>
+    return `<tr><td>${who(a.handle, `<b>@${esc(a.displayHandle || a.handle)}</b>${a.premium ? ' <span class="tag b">蓝V</span>' : ''}`)}</td><td>${st}</td>
       <td>${c.follow}/${l.follow} · ${c.like}/${l.like} · ${c.reply}/${l.reply} · ${c.post}/${l.post}</td>
       <td>${a.activeHours[0]}:00 – ${a.activeHours[1]}:00</td><td>${pp}</td>
       <td>任务 ${a.queuedTasks}</td>
@@ -433,7 +434,7 @@ const ACTS = {
     f.enabled.checked = a.enabled; f.h0.value = a.activeHours[0]; f.h1.value = a.activeHours[1];
     for (const k of ['follow', 'like', 'reply', 'post']) f[k].value = a.limits[k];
     f.planOn.checked = a.postPlan.enabled; f.g0.value = a.postPlan.minGapMin; f.g1.value = a.postPlan.maxGapMin;
-    f.persona.value = a.persona || ''; f.maxChars.value = a.maxChars || 280;
+    f.persona.value = a.persona || ''; f.maxChars.value = a.maxChars || 280; f.premium.checked = !!a.premium;
     f.a0.value = a.autoPost.minGapMin; f.a1.value = a.autoPost.maxGapMin; f.startDate.value = a.autoPost.startDate || ''; f.lowWater.value = a.autoPost.lowWater;
     $('#dlgAccount').showModal();
   },
@@ -517,7 +518,7 @@ $('#fAccount').onsubmit = (e) => {
       activeHours: [+f.h0.value, +f.h1.value],
       limits: { follow: +f.follow.value, like: +f.like.value, reply: +f.reply.value, post: +f.post.value },
       postPlan: { enabled: f.planOn.checked, minGapMin: +f.g0.value, maxGapMin: +f.g1.value },
-      persona: f.persona.value, maxChars: +f.maxChars.value,
+      persona: f.persona.value, maxChars: +f.maxChars.value, premium: f.premium.checked,
       autoPost: { minGapMin: +f.a0.value, maxGapMin: +f.a1.value, startDate: f.startDate.value, lowWater: +f.lowWater.value },
     });
     $('#dlgAccount').close();

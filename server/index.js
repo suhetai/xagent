@@ -113,7 +113,9 @@ function cleanRule(i, base) {
 function patchAccount(a, i) {
   a.enabled = bool(i.enabled, a.enabled);
   if (typeof i.persona === 'string') a.persona = i.persona.trim().slice(0, 500); // 人设口吻，AI 写帖用
+  a.premium = bool(i.premium, !!a.premium); // 蓝 V：只有标了的号能发超过 280 的长文
   if (i.maxChars !== undefined) a.maxChars = Math.round(num(i.maxChars, a.maxChars || 280, 50, 25000));
+  if (!a.premium && a.maxChars > 280) a.maxChars = 280;
   if (Array.isArray(i.activeHours) && i.activeHours.length === 2) a.activeHours = i.activeHours.map((h, k) => Math.round(num(h, a.activeHours[k], 0, 24)));
   if (i.limits && typeof i.limits === 'object') {
     for (const k of ['follow', 'like', 'reply', 'post']) a.limits[k] = Math.round(num(i.limits[k], a.limits[k], 0, 1000));
@@ -181,6 +183,7 @@ function addPosts(i) {
   if (!items.length) bad('帖子内容为空');
   // X 字数：中文/全角算 2，链接固定算 23；账号可设 maxChars（蓝 V 长文可调高），默认 280
   for (const [k, x] of items.entries()) {
+    if (x.long && !store.data.accounts[account].premium) bad(`@${account} 没有标记蓝 V，不能发长文（上限 280），整批未添加`);
     const limit = x.long ? 25000 : store.data.accounts[account].maxChars || 280;
     if (x.video) {
       const f = core.videoFile(x.video);
