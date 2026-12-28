@@ -42,9 +42,10 @@ function captions(say, ws, end) {
   if (s < say.length) parts.push([s, say.length]);
   const out = [];
   for (const [a, b] of parts) {
-    if (b - a <= 19) { out.push([a, b]); continue; }
+    const width = [...say.slice(a, b)].reduce((n, c) => n + (c.charCodeAt(0) < 128 ? 0.5 : 1), 0); // 英文字母算半个字宽
+    if (width <= 20) { out.push([a, b]); continue; }
     const mid = (a + b) / 2;
-    const cut = marks.filter((m) => m.at > a + 4 && m.at < b - 4).sort((x, y) => Math.abs(x.at - mid) - Math.abs(y.at - mid))[0];
+    const cut = marks.filter((m) => m.at > a + 4 && m.at < b - 4 && !/[了的地得着过吗呢]/.test(say[m.at])).sort((x, y) => Math.abs(x.at - mid) - Math.abs(y.at - mid))[0];
     if (cut) out.push([a, cut.at], [cut.at, b]); else out.push([a, b]);
   }
   const caps = out.map(([a, b]) => ({ text: say.slice(a, b).replace(/[，。；：]+$/, '').trim(), t: marks.find((m) => m.at >= a)?.t ?? 0 }));
