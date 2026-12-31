@@ -55,6 +55,7 @@
 - 机器重启后 tmux 不会自动恢复（没有 sudo/crontab），连不上就先 `./scripts/run-linux.sh status`，必要时 start。
 - 服务地址 `http://127.0.0.1:7777`，token 在 `data/token`（不要输出或外传）。
 - 改了 server/ 代码要 `./scripts/run-linux.sh restart`。改了 extension/：manifest 版本号 +1，push 后告诉用户在 Mac 上 `git pull` 再点控制台「重载所有插件」（用户不要定时自动 pull）。插件也会在检测到文件变化后自己重载。插件有语法错误会整个挂掉且无法自动恢复，push 前务必 `node --check`。
+- **2026-12-31 按风控角度降量**（用户要求）：老号每天关注 8/赞 12/评 3，新号 4/8/2；互关 3~5 小时一轮、每轮 3 人、人与人隔 3~12 分钟；回关 6~10 小时一轮。原设置备份在 `data/settings-backup-20261231.json`。同一个人 14 天内只由一个号互动，失败的不重试，关注满了当天就停。
 - 不要擅自调高每日上限、启用规则或改评论模板；这些涉及账号风险，由用户决定。
 - **每次改完代码或配置文档，验证后直接 commit 并 push 到 origin main，不用问用户**（用户在 Mac 上 git pull 拿插件）。`data/` 已被 gitignore，不会提交。
 - 测试：`node --check`；服务端逻辑用临时 `XAGENT_DATA` / `XAGENT_PORT` 起实例，curl 模拟 `/api/agent/poll`、`/api/agent/result`。停测试实例按端口找 pid 再 kill（不要 `pkill -f`，会匹配到自己的 shell）。

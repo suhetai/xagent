@@ -116,7 +116,7 @@ export function ruleState(rule, handle) {
   return rule.state[handle];
 }
 
-// 跨账号去重：自己的号永远不当目标；其他号 72 小时内关注过 / 正在排队的人，本号不再去关注
+// 跨账号去重：自己的号永远不当目标；其他号 14 天内（任务保留期）互动过（关注/点赞/评论）或正在排队的人，本号不再去打扰
 function crossAccountBlock(handle) {
   const d = store.data;
   const own = new Set(Object.keys(d.accounts));
@@ -126,7 +126,7 @@ function crossAccountBlock(handle) {
     if (acc === handle) continue;
     for (const [who, ts] of Object.entries(h.followed || {})) if (ts >= cutoff) other.add(who);
   }
-  for (const t of d.tasks) if (t.account !== handle && t.type === 'engage' && ACTIVE.has(t.status) && t.payload.doFollow) other.add(norm(t.payload.handle));
+  for (const t of d.tasks) if (t.account !== handle && t.type === 'engage' && (ACTIVE.has(t.status) || t.status === 'done')) other.add(norm(t.payload.handle));
   return { own, other };
 }
 
@@ -342,7 +342,8 @@ function runRuleFor(rule, acct, now) {
   const followFull = !rule.follow || c.follow >= acct.limits.follow;
   const likeFull = !rule.like || c.like >= acct.limits.like;
   const replyFull = !rule.reply || c.reply >= acct.limits.reply;
-  if (followFull && likeFull && replyFull) {
+  // 互关规则以关注为主：关注满了就收工，不再继续搜索和补点赞
+  if ((rule.follow && followFull) || (followFull && likeFull && replyFull)) {
     st.nextRunAt = now + 30 * MIN;
     st.lastResult = '今日上限已满，跳过';
     st.lastResultAt = now;
@@ -756,11 +757,13 @@ function scheduleEngage(rule, handle, tweets) {
   const picked = [];
   const used = new Set();
   const { own, other } = crossAccountBlock(handle);
+  // 试过但失败的（对方限制互动、帖子没了等）14 天内不再重试，免得对同一条帖子反复点赞
+  const tried = new Set(d.tasks.filter((x) => x.account === handle && x.type === 'engage' && x.status === 'failed').map((x) => norm(x.payload.handle)));
   let skippedCross = 0;
   for (const tw of tweets) {
     const who = norm(tw.handle);
     if (!who || !/^\d+$/.test(String(tw.tweetId))) continue;
-    if (own.has(who) || used.has(who) || pending.has(who)) continue;
+    if (own.has(who) || used.has(who) || pending.has(who) || tried.has(who)) continue;
     if (other.has(who)) {
       skippedCross++; // 别的号最近关注过/正要关注这个人
       continue;
